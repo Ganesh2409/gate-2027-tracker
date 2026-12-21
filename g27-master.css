@@ -33,3 +33,15 @@
 .reviewPanel .cal-icon-btn{width:auto;height:auto}
 .reviewPanel>button{margin-top:8px}
 .reviewPanel p strong{display:inline;font:600 13px Sora,sans-serif}
+.phaseEditor summary,.library a{cursor:pointer;color:var(--acc2);font-weight:600}
+.phaseEditor summary{font-size:11px;padding:5px 0}
+.master .entry,.master h4{margin:9px 0}
+.master input[type=checkbox]{accent-color:var(--acc);width:18px;height:18px}
+.master .settingsSave{position:sticky;bottom:12px;box-shadow:var(--shadow)}
+.libraryRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--br);padding:12px 0}
+.libraryRow>div{flex:1 1 200px;overflow-wrap:anywhere}
+.libraryRow small{display:block;color:var(--tx2)}
+.libraryRow p{margin:3px 0}
+.badge.b-late{background:var(--dan2);color:var(--dan)}
+.master summary{cursor:pointer;font-weight:600}
+.master textarea{display:block;width:100%;margin:4px 0 12px;background:var(--bg3);color:var(--tx);border:1px solid var(--br2);border-radius:8px;padding:8px;font:inherit}

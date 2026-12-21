@@ -3,7 +3,7 @@ let reviewSubject='';
 function examClock(){
  const paper=examPaper(),iso=examSessions[paper];
  const select=el('select','',Object.entries(examSessions).map(([id,time])=>
-  el('option','',[id+' · '+time.slice(8,10)+' Feb · '+time.slice(11,16)+' IST'],{value:id})
+  el('option','',[id+' · '+fmtDate(time.slice(0,10))+' · '+time.slice(11,16)+' IST'],{value:id})
  ),{'aria-label':'Tentative GATE CS session'});
  select.value=paper;
  select.onchange=()=>{
@@ -16,7 +16,7 @@ function examClock(){
   if(i)digits.append(el('span','examColon',[':']));
   digits.append(el('span','examPart',['00']))
  }
- const caption=div('stat-l examCaption',['GATE '+paper+' \u00b7 '+Number(iso.slice(8,10))+' Feb \u25be']);
+ const caption=div('stat-l examCaption',['GATE '+paper+' \u00b7 '+fmtDate(iso.slice(0,10)).split(' ').slice(0,2).join(' ')+' \u25be']);
  const clock=div('stat examClock',[digits,caption,select]);
  select.title='Days : hours : minutes : seconds \u00b7 Change tentative session';
  tickExam(clock);
@@ -36,7 +36,7 @@ setInterval(()=>tickExam(),1000);
 document.addEventListener('visibilitychange',()=>tickExam());
 const reviewTasks={
  D3:'Recall the concept without notes. Check what you missed.',
- D7:'Solve 5 topic PYQs without hints. Log the mistakes.',
+ D7:'Solve '+(prefs.practice||5)+' topic PYQs without hints. Log the mistakes.',
  D14:'Try a timed mixed set and redo missed questions.',
  R1:'Rebuild a one-page subject summary from memory.',
  R2:'Solve a timed subject set and review every error.',
@@ -48,7 +48,7 @@ function subjectReviews(){
  const out=[];
  for(const s of masterSubjects(db)){
   const day=!s.r1?1:!s.r2?2:!s.r3?3:0;
-  const dueDate=[null,s.finished,s.r1&&shiftDay(s.r1,7),s.due3][day];
+  const dueDate=[null,s.finished,s.r1&&shiftDay(s.r1,r2Gap),s.due3][day];
   if(dueDate)out.push({kind:'subject',subj:s.id,topic:'Subject review',day,dueDate,overdue:dueDate<todayKey()})
  }
  return out
@@ -68,7 +68,7 @@ function reviewPanel(compact){
   box.append(el('h3','',['Topic practice']),el('p','',['Start with same-day recall. Each interval counts from the date you learned the topic.']));
   for(const [key,task] of Object.entries(reviewTasks)){
    if(key==='R1')box.append(el('h3','',['Subject reviews']));
-   const label={R1:'R1 · On completion',R2:'R2 · 7 days after R1',R3:'R3 · Before mocks and exam'}[key]||'Day '+key.slice(1);
+   const label={R1:'R1 · On completion',R2:'R2 · '+r2Gap+' days after R1',R3:'R3 · Before mocks and exam'}[key]||'Day '+reviewOffset(+key.slice(1));
    box.append(el('p','',[el('strong','',[label]),' — '+task]))
   }
   box.append(btn('primary','Schedule subject reviews',()=>openSubjectReview('cd')));
@@ -103,22 +103,30 @@ function refreshElapsed(){
 setInterval(refreshElapsed,15000);
 window.addEventListener('focus',refreshElapsed);
 window.addEventListener('storage',refreshElapsed);
-const masterKey='g27_master_v1', focusIds=['cd','toc','coa','dl'];
+const masterKey='g27_master_v1', originalFocus=['cd','toc','coa','dl'],focusIds=prefs.focus||originalFocus;
 const courseTotals={cd:19,dsa:22,os:28,toc:34,coa:35,dbms:37,dm:39,dl:43,algo:44,cn:59,maths:76};
-const planStart='2026-12-21',planEnd='2027-03-31';
+const planStart=prefs.planStart||'2026-12-21',planEnd=prefs.planEnd||'2027-03-31';
 function studyDays(a,b){
  const days=[];
- for(let d=a;d<=b;d=shiftDay(d,1))if(new Date(d).getUTCDay())days.push(d);
+ for(let d=a;d<=b;d=shiftDay(d,1))if(weekdays.includes(new Date(d).getUTCDay()))days.push(d);
  return days
 }
 const planDays=studyDays(planStart,planEnd);
-const allocation=focusIds.flatMap(id=>Array(courseTotals[id]).fill(id)).map((id,i)=>({id,date:planDays[Math.floor(i*planDays.length/131)]}));
+// Keep targets independent of logs made during the plan.
+function buildAllocation(db){
+ const queue=focusIds.flatMap(id=>{
+  const row=db.subjects[id]||{};
+  const earlier=sumField(db.Daily.filter(r=>r.subject===id&&r.date<planStart),'lectures');
+  return Array(Math.max(0,(row.total??courseTotals[id]??0)-(row.opening||0)-earlier)).fill(id)
+ });
+ return queue.map((id,i)=>({id,date:planDays[Math.floor(i*planDays.length/queue.length)]}))
+}
 const sumField=(rows,k)=>rows.reduce((v,r)=>v+(r[k]??0),0);
 const percent=(a,b)=>a==null||!b?'—':+(100*a/b).toFixed(1)+'%';
 let masterView='Lectures',reportDate='',editorIndex=-1;
-function masterSubjects(db){
+function masterSubjects(db,allocation=buildAllocation(db)){
  return allSubjects().filter(s=>!['rev','mock','pyq'].includes(s.id)).map(({id,name})=>{
-  const row={total:courseTotals[id],opening:focusIds.includes(id)?0:null,...db.subjects[id]};
+  const row={total:courseTotals[id],opening:originalFocus.includes(id)?0:null,...db.subjects[id]};
   const logs=db.Daily.filter(r=>r.subject===id).sort((a,b)=>a.date.localeCompare(b.date));
   const count=sumField(logs,'lectures'),done=row.opening==null?null:row.opening+count;
   const pending=row.total==null||done==null?null:row.total-done;
@@ -130,10 +138,10 @@ function masterSubjects(db){
 function masterPanel(compact){
  const root=div('card master'),today=todayKey(),raw=localStorage.getItem(masterKey);
  const db=JSON.parse(raw)||{subjects:{},Daily:[],Mocks:[],Errors:[]};
- const subjects=masterSubjects(db);
+ const allocation=buildAllocation(db),subjects=masterSubjects(db,allocation);
  const subject=id=>subjects.find(s=>s.id===id),name=id=>subject(id)?.name;
  const pending=focusIds.reduce((n,id)=>n+subject(id).pending,0);
- const days=studyDays(today,planEnd).length;
+ const days=studyDays(today<planStart?planStart:today,planEnd).length;
  const add=(...items)=>root.append(...items);
  const note=(t,c='')=>el('p',c,[t]);
  const heading=t=>el('h3','',[t]);
@@ -144,14 +152,14 @@ function masterPanel(compact){
  function open(view,i=-1){
   masterView=view;editorIndex=i;TAB='master';ls('g27_tab',TAB);render()
  }
- add(heading('March 31 · Four-subject roadmap'),div('metrics',[
-  [pending,'pending / 131'],[days,'study days'],[days?(pending/days).toFixed(2):'—','per study day'],[days?(6*pending/days).toFixed(1):'—','per full week']
+ add(heading(fmtDate(planEnd)+' · Study roadmap'),div('metrics',[
+  [pending,'pending / '+allocation.length],[days,'study days'],[days?(pending/days).toFixed(2):'—','per study day'],[days?(weekdays.length*pending/days).toFixed(1):'—','per full week']
  ].map(([v,k])=>div('',[el('strong','',[v]),k]))),
- note('Mon–Sat from today, inclusive. Sundays for recall, PYQs and catch-up. The original weekly plan stays fixed as your required pace changes.'),
- note('March 31 is after the tentative CS exam on '+longDay(examSessions[examPaper()].slice(0,10))+'. Treat the March plan as a learning target.','warn'));
+ note(fmtDate(planStart)+' to '+fmtDate(planEnd)+' | '+weekdays.map(i=>weekNames[i]).join(', ')+'. Targets use the opening balance. Pace updates with daily logs.'));
+ if(planEnd>=examSessions[examPaper()].slice(0,10))add(note('This plan extends to or beyond the selected CS session on '+fmtDate(examSessions[examPaper()].slice(0,10))+'. Adjust dates in Settings.','warn'));
  const summary=list=>table(['Subject','Total','Done','Left','Progress','Target','Status'],list.map(s=>[
   s.name,s.total??(s.id==='cp'?'12+':null),s.done??(s.count?s.count+'+':null),s.pending,percent(s.done,s.total),s.target,
-  s.pending===0?'Complete':s.done==null?'Check baseline':s.target<today||allocation.filter(x=>x.id===s.id&&x.date<today).length>s.done?'Behind':s.done?'In progress':'Not started'
+  s.pending===0?'Complete':s.done==null?'Check baseline':s.target<today||allocation.filter(x=>x.id===s.id&&x.date<today).length>sumField(db.Daily.filter(r=>r.subject===s.id&&r.date>=planStart),'lectures')?'Behind':s.done?'In progress':'Not started'
  ]));
  if(compact){
   add(summary(subjects.filter(s=>focusIds.includes(s.id))),btn('primary','Open master tracker',()=>open('Lectures')));
@@ -184,7 +192,7 @@ function masterPanel(compact){
    const s=rows?edit:subject(inputs.subject.value);
    for(const k in fields[view]){
     const x=inputs[k];x.value=s[k]??(k==='date'?today:'');
-    x.disabled=!rows&&((k==='total'&&courseTotals[s.id]!=null)||(['opening','target'].includes(k)&&focusIds.includes(s.id)))
+    if(k==='target')x.value=db.subjects[s.id]?.target||'';if(k==='total')x.max=10000
    }
   }
   if(!rows){inputs.subject.value=options[reviewSubject]?reviewSubject:focusIds[0];reviewSubject='';inputs.subject.onchange=populate}
@@ -201,9 +209,6 @@ function masterPanel(compact){
     const keys=view==='Daily'?['date','subject']:view==='Mocks'?['date','title']:['date','subject','topic','kind','detail'];
     if(other.some(a=>keys.every(k=>String(a[k]).toLowerCase()===String(r[k]).toLowerCase())))return alert('Possible duplicate. Edit the existing row or distinguish the entry.');
     if(view==='Daily'){
-     if(r.date<planStart&&r.lectures&&focusIds.includes(s.id))return alert('This conflicts with the confirmed zero baseline on 21 December.');
-     if(s.total!=null&&(s.opening??0)+sumField(other.filter(a=>a.subject===s.id),'lectures')+(r.lectures||0)>s.total)return alert('Lecture count exceeds total.');
-     if(sumField(other.filter(a=>a.date===r.date),'hours')+(r.hours||0)>24)return alert('More than 24 hours on this date.');
      if(r.attempt==null&&r.lectures==null&&r.hours==null&&!r.revision&&!r.notes&&!r.hit&&!r.remarks)return alert('Enter at least one activity or remark.');
      if(s.retry!=null&&s.prior!=null&&s.retry>s.prior+sumField(other.filter(a=>a.subject===s.id),'attempt')+(r.attempt||0))return alert('Update the reattempt count first.');
      if(s.finished&&s.total!=null&&s.total!==(s.opening??0)+sumField(other.filter(a=>a.subject===s.id),'lectures')+(r.lectures||0))return alert('Check the recorded subject completion date in Revision first.');
@@ -213,6 +218,11 @@ function masterPanel(compact){
     if(r.wrong!=null&&(r.attempt==null||r.wrong>r.attempt))return alert('Check attempted and incorrect counts.');
     if(editorIndex<0)rows.push(r);else rows[editorIndex]=r
    }else{
+    if(view==='Lectures'){
+     if(focusIds.includes(s.id)&&(r.total==null||r.opening==null))return alert('A priority subject needs an exact total and confirmed opening count.');
+     if(s.finished&&r.total!==s.count+r.opening)return alert('Check the completion date in Revision first.');
+     if((s.total!=null&&s.total!==r.total||s.opening!=null&&s.opening!==r.opening)&&!confirm('Change confirmed counts for '+s.name+'? Daily entries will be preserved.'))return;
+    }
     if(view==='Lectures'&&r.total!=null&&(r.total<1||r.total<s.count+(r.opening||0)||s.id==='cp'&&r.total<12))return alert('Check total and completed lectures.');
     if(view==='PYQs'){
      const n=(r.prior||0)+sumField(db.Daily.filter(x=>x.subject===s.id),'attempt');
@@ -228,10 +238,10 @@ function masterPanel(compact){
   return f
  }
  const tips={
- Lectures:'Sorted by total, using the lower bound for C. Blank means unknown. Opening counts exclude all Daily entries. The four confirmed baselines and planned deadlines are fixed.',
+ Lectures:'Sorted by total, using the lower bound for C. Blank means unknown. Opening counts exclude all Daily entries. Leave Target blank for a calculated priority deadline. A manual date overrides the displayed deadline.',
  Daily:'One row per subject per day. Save only newly completed lectures and distinct PYQs. Edit the row for additional sessions. Hours are manual, separate from timer logs.',
  PYQs:'Enter prior counts excluding Daily entries. Enter 0 only if verified. Daily attempts are added automatically. Paper scores remain separate.',
- Revision:'R1 on completion, R2 seven days after R1. Set R3 before your first mock or exam. Enter actual dates only after revising.',
+ Revision:'R1 on completion, R2 '+r2Gap+' days after R1. Set R3 before your first mock or exam. Enter actual dates only after revising.',
  Mocks:'Use comparable tests scored out of 100. Accuracy uses attempted minus incorrect. Change is in marks from the previous test.',
  Errors:'Record the question and why you missed it. Mark resolved after an independent retry.'
  };
@@ -253,7 +263,7 @@ function masterPanel(compact){
  })));
  if(view==='Revision'){
   const status=(due,actual)=>actual?'Done · '+actual:!due?'Unscheduled':(due<today?'Overdue · ':'Due · ')+due;
-  add(table(['Subject','Completed','R1','R2','R3'],subjects.map(s=>[s.name,s.finished,status(s.finished,s.r1),status(s.r1&&shiftDay(s.r1,7),s.r2),status(s.due3,s.r3)])))
+  add(table(['Subject','Completed','R1','R2','R3'],subjects.map(s=>[s.name,s.finished,status(s.finished,s.r1),status(s.r1&&shiftDay(s.r1,r2Gap),s.r2),status(s.due3,s.r3)])))
  }
  if(view==='Reports'){
   const anchor=reportDate||today,pick=el('input','',[],{type:'date',value:anchor});
@@ -266,14 +276,14 @@ function masterPanel(compact){
    const list=range(a,b);
    return focusIds.map(id=>[name(id),list.filter(x=>x.id===id).length]).filter(x=>x[1]).map(x=>x.join(' × ')).join(', ')||'—'
   }
-  add(heading('Reporting date'),pick,note('Lecture targets cover the four priority subjects. Consistency counts Mon–Sat with positive study activity in Daily. Missing logs are unverified. PYQ accuracy covers logged attempts across subjects.'));
+  add(heading('Reporting date'),pick,note('Lecture targets cover the selected priority subjects. Consistency counts scheduled days with positive study activity in Daily. Missing logs are unverified. PYQ accuracy covers logged attempts across subjects.'));
   function report(title,a,b){
    const logs=db.Daily.filter(r=>r.date>=a&&r.date<=b),plan=range(a,b).length;
    const actual=logs.filter(r=>focusIds.includes(r.subject)&&r.lectures!=null);
    const n=actual.length?sumField(actual,'lectures'):null;
    const dates=studyDays(a,b<today?b:today);
    const active=dates.filter(d=>logs.some(r=>r.date===d&&(r.hours||r.lectures||r.attempt||r.revision==='Yes'||r.notes==='Yes'))).length;
-   const behind=subjects.filter(s=>focusIds.includes(s.id)&&sumField(db.Daily.filter(r=>r.date<=b&&r.subject===s.id),'lectures')<allocation.filter(x=>x.id===s.id&&x.date<=b&&x.date<today).length);
+   const behind=subjects.filter(s=>focusIds.includes(s.id)&&sumField(db.Daily.filter(r=>r.date>=planStart&&r.date<=b&&r.subject===s.id),'lectures')<allocation.filter(x=>x.id===s.id&&x.date<=b&&x.date<today).length);
    const weak=[...db.Errors.filter(r=>r.date<=b&&r.resolved!=='Yes').map(r=>r.topic),...db.Mocks.filter(r=>r.date>=a&&r.date<=b).map(r=>r.weak)].filter(Boolean);
    add(heading(title+' · '+a+' – '+b),table(['Plan','Logged','Completion','Consistency','PYQ accuracy'],[[plan,n,percent(n,plan),dates.length?active+'/'+dates.length+' · '+percent(active,dates.length):null,logs.some(r=>r.attempt&&r.correct==null)?null:percent(sumField(logs,'correct'),sumField(logs,'attempt'))]]),
    note('Behind based on logs through completed days · '+(behind.map(s=>s.name).join(', ')||'None indicated')),
@@ -282,7 +292,7 @@ function masterPanel(compact){
   report('Week',week,shiftDay(week,6));report('Month',month,shiftDay(end.toISOString().slice(0,10),-1));
   add(heading('Next week · '+shiftDay(week,7)),note(mix(shiftDay(week,7),shiftDay(week,13))),heading('Original weekly targets'));
   const schedule=[];
-  for(let d=planStart;d<=planEnd;d=shiftDay(d,7)){
+  for(let d=monday(planStart);d<=planEnd;d=shiftDay(d,7)){
    const b=shiftDay(d,6);
    schedule.push([d,range(d,b).length,mix(d,b)])
   }

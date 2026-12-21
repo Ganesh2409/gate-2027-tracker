@@ -13,15 +13,15 @@ function tSaveStop(){const td=todayKey();ls('g27_total_'+td,(lg('g27_total_'+td)
 function tReset(){ls('g27_acc',0);ls('g27_sta',null)}
 function tRunning(){return!!lg('g27_sta')}
 function tPaused(){return!tRunning()&&(lg('g27_acc')||0)>0}
-function pomStart(s){if(lg('g27_pst'))return;ls('g27_ptot',s);ls('g27_pst',Date.now())}
-function pomPause(){ls('g27_ptot',pomRem());ls('g27_pst',null)}
+function pomStart(s){ls('g27_pom_paused',false);if(lg('g27_pst'))return;ls('g27_ptot',s);ls('g27_pst',Date.now())}
+function pomPause(){ls('g27_pom_paused',true);ls('g27_ptot',pomRem());ls('g27_pst',null)}
 function pomRem(){const tot=lg('g27_ptot')||0;const st=lg('g27_pst');if(!st)return tot;return Math.max(0,tot-Math.floor((Date.now()-st)/1000))}
 function pomRunning(){return!!lg('g27_pst')}
-function pomReset(s){ls('g27_ptot',s);ls('g27_pst',null)}
+function pomReset(s){ls('g27_pom_paused',false);ls('g27_ptot',s);ls('g27_pst',null)}
 function pomSaveStop(){
-  const pomTotal=POM==='pom'?1500:POM==='short'?300:900;
+  const pomTotal=pomLength(POM);
   const elapsed=pomTotal-pomRem();
-  if(elapsed>0){const td=todayKey();ls('g27_total_'+td,(lg('g27_total_'+td)||0)+elapsed);}
+  if(POM==='pom'&&elapsed>0){const td=todayKey();ls('g27_total_'+td,(lg('g27_total_'+td)||0)+elapsed);}
   pomReset(pomTotal);
 }
 
@@ -38,9 +38,9 @@ function revGetDueToday(){
   const today=todayKey();
   const due=[];
   Object.entries(data).forEach(([k,item])=>{
-    const base=new Date(item.scheduledOn);
+    const base=new Date(item.scheduledOn+'T12:00:00');
     REV_DAYS.forEach(d=>{
-      const due_date=new Date(base);due_date.setDate(base.getDate()+d);
+      const due_date=new Date(base);due_date.setDate(base.getDate()+reviewOffset(d));
       const dk=dateKey(due_date);
       if(dk===today&&!item.done[d]){
         const parts=k.split('::');
@@ -61,9 +61,9 @@ function revGetHighlighted(){
   const today=todayKey();
   const highlighted=new Set();
   Object.entries(data).forEach(([k,item])=>{
-    const base=new Date(item.scheduledOn);
+    const base=new Date(item.scheduledOn+'T12:00:00');
     REV_DAYS.forEach(d=>{
-      const dd=new Date(base);dd.setDate(base.getDate()+d);
+      const dd=new Date(base);dd.setDate(base.getDate()+reviewOffset(d));
       const dk=dateKey(dd);
       if(dk<=today&&!item.done[d])highlighted.add(k);
     });
@@ -77,9 +77,9 @@ function getRevDueToday_manual(){
   const today=todayKey();
   const due=[];
   Object.entries(data).forEach(([k,item])=>{
-    const base=new Date(item.learnedOn);
+    const base=new Date(item.learnedOn+'T12:00:00');
     REV_DAYS.forEach(d=>{
-      const dd=new Date(base);dd.setDate(base.getDate()+d);
+      const dd=new Date(base);dd.setDate(base.getDate()+reviewOffset(d));
       const dk=dateKey(dd);
       if(dk===today&&!(item.done&&item.done[d])){
         const parts=k.split('::');
@@ -122,13 +122,13 @@ function daysLeft(){return Math.floor(examRemaining()/86400000)}
 function daysElapsed(){return Math.max(0,calendarDistance(trackingStart(),todayKey()))}
 function fmtSecs(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=s%60;return(h>0?String(h).padStart(2,'0')+':':'')+String(m).padStart(2,'0')+':'+String(sc).padStart(2,'0')}
 function fmtDate(k){try{const[y,mo,d]=k.split('-');return new Date(+y,+mo-1,+d).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})}catch{return k}}
-function getStreak(){let s=0;const d=new Date();const std=lg('g27_studied')||{};for(let i=0;i<365;i++){const k=dateKey(new Date(d));if(std[k])s++;else if(i>0)break;d.setDate(d.getDate()-1);}return s}
+function getStreak(){let s=0;const d=new Date();const std=lg('g27_studied')||{};for(let i=0;i<365;i++){const k=dateKey(new Date(d));if(hasStudyOn(k))s++;else if(i>0)break;d.setDate(d.getDate()-1);}return s}
 
 // ── STATE ─────────────────────────────────────────────────────
 let TAB=lg('g27_tab')||'dashboard'; if(TAB==='tests') TAB='dashboard';
 let DARK=lg('g27_dark')||false;
 let QI=Math.floor(Date.now()/(12*60*60*1000))%QUOTES.length;
-let POM='free';
+let POM=lg('g27_timer_mode')||'free';
 let EXP=null,EXS=null;
 let REV_EXP=null;
 let SAVED=false;
@@ -320,11 +320,12 @@ function statEl(val,lbl,acc){const s=div('stat');const n=div('stat-n'+(acc?' acc
 // ── COMPUTED ──────────────────────────────────────────────────
 function subPct(subj){const t=lg('g27_topics')||{};return subj.topics.length?Math.round(subj.topics.filter(tp=>t[subj.id+'::'+tp.n]).length/subj.topics.length*100):0}
 function phPct(ph){let tot=0,dn=0;getPhaseSubjects(ph).forEach(s=>{const t=lg('g27_topics')||{};tot+=s.topics.length;dn+=s.topics.filter(tp=>t[s.id+'::'+tp.n]).length});return tot?Math.round(dn/tot*100):0}
-function ovPct(){let tot=0,dn=0;const t=lg('g27_topics')||{};PHASES.forEach(p=>getPhaseSubjects(p).forEach(s=>{tot+=s.topics.length;dn+=s.topics.filter(tp=>t[s.id+'::'+tp.n]).length}));return tot?Math.round(dn/tot*100):0}
-function phStatus(ph){const n=new Date();return n>ph.end?'done':n>=ph.start?'active':'upcoming'}
-
-// ── DYNAMIC PHASE SUBJECTS ───────────────────────────────────
-let SUBJECT_DRAG=null;
+function phStatus(ph){
+ if(!getPhaseSubjects(ph).length)return 'empty';
+ if(phPct(ph)===100)return 'done';
+ const now=new Date();
+ return now>ph.end?'overdue':now>=ph.start?'active':'upcoming'
+}
 function allSubjects(){return PHASES.flatMap(p=>p.subjects.map(s=>({...s,defaultPhase:p.id})));}
 function defaultPhaseForSubject(subjId){const hit=allSubjects().find(s=>s.id===subjId);return hit?hit.defaultPhase:null;}
 function subjectPhaseMap(){return lg('g27_subject_phase')||{};}
@@ -332,14 +333,18 @@ function getSubjectPhase(subjId){const m=subjectPhaseMap();return m[subjId]||def
 function moveSubjectToPhase(subjId,phaseId){const m=subjectPhaseMap();const def=defaultPhaseForSubject(subjId);if(phaseId===def)delete m[subjId];else m[subjId]=phaseId;ls('g27_subject_phase',m);EXP=phaseId;EXS=null;}
 function getPhaseSubjects(ph){return allSubjects().filter(s=>getSubjectPhase(s.id)===ph.id);}
 function subjectShortName(name){return name.replace('Data Structures & Algorithms','DSA').replace('Data Structure & Programming','DSA').replace('Database Management Systems','DBMS').replace('Computer Organisation & Architecture','COA').replace('Operating Systems','OS').replace('Computer Networks','CN').replace('Theory of Computation','TOC').replace('Engineering Mathematics','Maths').replace('Discrete Mathematics','DM').replace('General Aptitude','Aptitude').replace('Compiler Design','CD').replace('C Programming','C');}
-function phaseTitle(ph){const idx=PHASES.findIndex(p=>p.id===ph.id)+1;const subs=getPhaseSubjects(ph).map(s=>subjectShortName(s.name));if(!subs.length)return 'Phase '+idx+' — Empty';const shown=subs.slice(0,4).join(' + ');return 'Phase '+idx+' — '+shown+(subs.length>4?' + '+(subs.length-4)+' more':'');}
+function phaseTitle(ph){if(ph.custom)return ph.custom;const idx=PHASES.findIndex(p=>p.id===ph.id)+1;const subs=getPhaseSubjects(ph).map(s=>subjectShortName(s.name));if(!subs.length)return 'Phase '+idx+' — Empty';const shown=subs.slice(0,4).join(' + ');return 'Phase '+idx+' — '+shown+(subs.length>4?' + '+(subs.length-4)+' more':'');}
 
 // ── v16 HELPER FUNCTIONS ──────────────────────────────────────
 function daysSince(k){if(!k)return 999;try{const[y,mo,d]=k.split('-').map(Number);const s=new Date(y,mo-1,d);s.setHours(0,0,0,0);const n=new Date();n.setHours(0,0,0,0);return Math.max(0,Math.floor((n-s)/86400000));}catch{return 999;}}
 function updateSubjTouch(subjId){const lt=lg('g27_subj_last_touch')||{};lt[subjId]=todayKey();ls('g27_subj_last_touch',lt);}
-function hasStudyOn(k){const std=lg('g27_studied')||{};if(std[k])return true;if((lg('g27_total_'+k)||0)>0)return true;const td=lg('g27_tile_done_'+k)||{};if(Object.values(td).some(Boolean))return true;const win=lg('g27_win_'+k)||{};if(Object.values(win).some(Boolean))return true;const cards=lg('g27_note_cards')||[];if(Array.isArray(cards)&&cards.some(c=>c.date===k))return true;const mistakes=lg('g27_mistakes')||[];if(Array.isArray(mistakes)&&mistakes.some(m=>m.date===k))return true;return false;}
+function dailyActivity(k){
+ return (lg('g27_master_v1')?.Daily||[]).filter(r=>r.date===k&&(r.hours||r.lectures||r.attempt||r.revision==='Yes'||r.notes==='Yes'))
+}
+function hasStudyOn(k){if(dailyActivity(k).length||lg('g27_calendar_logs')?.[k]?.length)return true;const std=lg('g27_studied')||{};if(std[k])return true;if((lg('g27_total_'+k)||0)>0)return true;const td=lg('g27_tile_done_'+k)||{};if(Object.values(td).some(Boolean))return true;const win=lg('g27_win_'+k)||{};if(Object.values(win).some(Boolean))return true;const cards=lg('g27_note_cards')||[];if(Array.isArray(cards)&&cards.some(c=>c.date===k))return true;const mistakes=lg('g27_mistakes')||[];if(Array.isArray(mistakes)&&mistakes.some(m=>m.date===k))return true;return false;}
 function markStudiedToday(){const std=lg('g27_studied')||{};std[todayKey()]=true;ls('g27_studied',std);}
 function resetTodayData(){
+ if(!confirm('Clear the current day timer, tasks and study flags? This cannot be undone.'))return;
  const td=todayKey();
  tReset();
  ls('g27_total_'+td,0);
@@ -352,25 +357,13 @@ function resetTodayData(){
  SAVED=false;
  render();
 }
-function daysWithoutStudy(){const today=new Date();for(let i=0;i<365;i++){const d=new Date(today);d.setDate(today.getDate()-i);if(hasStudyOn(dateKey(d)))return i;}return 365;}
-function lastStudyFmt(){const today=new Date();for(let i=0;i<365;i++){const d=new Date(today);d.setDate(today.getDate()-i);if(hasStudyOn(dateKey(d))){if(i===0)return 'Today';if(i===1)return 'Yesterday';return i+' days ago';}}return 'Never';}
-function getBacklogs(){const topics=lg('g27_topics')||{};const dpps=lg('g27_dpps')||{};const now=new Date();now.setHours(23,59,59,999);let pl=0,pd=0,pq=0;PHASES.forEach(ph=>{if(ph.start>now)return;getPhaseSubjects(ph).forEach(s=>s.topics.forEach(tp=>{const tk=s.id+'::'+tp.n,dk=s.id+'::dpp::'+tp.n,qk=s.id+'::pyq::'+tp.n;if(!topics[tk])pl++;else{if(!dpps[dk])pd++;if(!dpps[qk])pq++;}}));});return{pendingLectures:pl,pendingDPPs:pd,pendingPYQs:pq};}
 function getMissedDppActions(){const topics=lg('g27_topics')||{};const dpps=lg('g27_dpps')||{};const now=new Date();now.setHours(23,59,59,999);const actions=[];PHASES.forEach(ph=>{if(ph.start>now)return;getPhaseSubjects(ph).forEach(s=>s.topics.forEach(tp=>{const tk=s.id+'::'+tp.n,dk=s.id+'::dpp::'+tp.n;if(topics[tk]&&!dpps[dk])actions.push({type:'DPP',text:tp.n+' ('+subjectShortName(s.name).split(' ')[0]+')',key:dk,kind:'dpp'});}));});return actions;}
-function getRevisionActions(){const actions=[];getRevDueToday_manual().forEach(r=>actions.push({type:'REVISION',text:r.topic+' ('+r.subj.toUpperCase()+') — Day '+r.day,key:r.key,day:r.day,kind:'manualRev'}));revGetDueToday().forEach(r=>actions.push({type:'REVISION',text:r.topic+' ('+r.subj.toUpperCase()+') — Day '+r.day,key:r.key,day:r.day,kind:'autoRev'}));return actions;}
+function getRevisionActions(){const actions=[];getRevDueToday_manual().forEach(r=>actions.push({type:'REVISION',text:r.topic+' ('+r.subj.toUpperCase()+') — Day '+reviewOffset(r.day),key:r.key,day:r.day,kind:'manualRev'}));revGetDueToday().forEach(r=>actions.push({type:'REVISION',text:r.topic+' ('+r.subj.toUpperCase()+') — Day '+reviewOffset(r.day),key:r.key,day:r.day,kind:'autoRev'}));return actions;}
 function getAllNextActions(){return [...getRevisionActions(),...getMissedDppActions()];}
-function getDoNext(){return getAllNextActions().slice(0,3);}
 function completeNextAction(action){if(!action)return;if(action.kind==='dpp'){const d=lg('g27_dpps')||{};d[action.key]=true;ls('g27_dpps',d);}else if(action.kind==='manualRev'){const md=lg('g27_rev_manual')||{};if(md[action.key]){md[action.key].done=md[action.key].done||{};md[action.key].done[action.day]=true;ls('g27_rev_manual',md);}}else if(action.kind==='autoRev'){revMarkDone(action.key,action.day);}markStudiedToday();}
-function getWinCondition(){return lg('g27_win_'+todayKey())||{lecture:false,dpp:false,recall:false,pyq:false};}
-function setWinFlag(key,val){const w=getWinCondition();w[key]=val;ls('g27_win_'+todayKey(),w);if(val)markStudiedToday();}
-function winScore(){const w=getWinCondition();return(w.lecture?25:0)+(w.dpp?25:0)+(w.recall?25:0)+(w.pyq?25:0);}
 function studyMode(){const d=daysLeft();if(d>=180)return{mode:'Krishna Kala',emoji:'🕰️',color:'var(--suc)',meaning:'Time for guidance, learning and building clarity'};if(d>=75)return{mode:'Arjuna Tapasya',emoji:'🏹',color:'var(--acc)',meaning:'Time for focused practice, discipline and precision'};return{mode:'Kurukshetra Sankalpa',emoji:'⚔️',color:'var(--dan)',meaning:'Time for final battle, revision and fearless execution'};}
 function marksCoverage(){let cov=0;const weights=SUBJECT_WEIGHTS;PHASES.forEach(ph=>getPhaseSubjects(ph).forEach(s=>{const w=weights[s.id];if(!w)return;const pct=subPct(s);cov+=w*(pct/100);}));return Math.round(cov)}
-function daysSinceLastTouch(){const lt=lg('g27_subj_last_touch')||{};return REV_SUBJECTS_LIST.map(s=>({name:s.name.split(' ')[0],fullName:s.name,id:s.id,days:daysSince(lt[s.id])})).filter(x=>x.days<999).sort((a,b)=>b.days-a.days).slice(0,6);}
-function revPriorityQueue(){const lt=lg('g27_subj_last_touch')||{};return REV_SUBJECTS_LIST.map(s=>{const w=SUBJECT_WEIGHTS[s.id]||5;const days=daysSince(lt[s.id]);const priority=days*w;return{name:s.name.split(' ')[0],id:s.id,days,priority};}).filter(x=>x.days<999).sort((a,b)=>b.priority-a.priority).slice(0,4);}
-function forgottenTopics(){const lt=lg('g27_subj_last_touch')||{};return REV_SUBJECTS_LIST.filter(s=>lt[s.id]&&daysSince(lt[s.id])>10).map(s=>({name:s.name.split(' ')[0],days:daysSince(lt[s.id])})).sort((a,b)=>b.days-a.days);}
-function phExpectedCompletion(ph){const topics=lg('g27_topics')||{};const subs=getPhaseSubjects(ph);const done=subs.flatMap(s=>s.topics.filter(tp=>topics[s.id+'::'+tp.n])).length;const total=subs.flatMap(s=>s.topics).length;const remaining=total-done;if(remaining===0)return'Complete ✓';const elapsed=daysElapsed();if(elapsed===0||done===0)return'—';const pace=done/elapsed;const daysNeeded=Math.ceil(remaining/pace);return'~'+daysNeeded+' days at current pace';}
-function executionScore(){const d=lg('g27_tile_done_'+todayKey())||{};let s=0;['c1','c2','c3','c4'].forEach(k=>{if(d[k])s+=25});return s}
-function weakSubjects(){let arr=[];PHASES.forEach(p=>getPhaseSubjects(p).forEach(s=>arr.push({name:s.name,p:subPct(s)})));return arr.sort((a,b)=>a.p-b.p).slice(0,5)}
+function forgottenTopics(){const lt=lg('g27_subj_last_touch')||{};return REV_SUBJECTS_LIST.filter(s=>lt[s.id]&&daysSince(lt[s.id])>(prefs.idle||10)).map(s=>({name:s.name.split(' ')[0],days:daysSince(lt[s.id])})).sort((a,b)=>b.days-a.days);}
 function drillTopics(){
   const topics=lg('g27_topics')||{};
   const now=new Date();now.setHours(23,59,59,999);
@@ -389,25 +382,5 @@ function drillTopics(){
     });
   });
   items.sort((a,b)=>b.drillScore-a.drillScore||b.weight-a.weight);
-  return items.slice(0,5);
-}
-
-// ── REVISION OVERDUE HELPER (Feature 4) ──────────────────────
-function getOverdueRevisions(){
-  const data=lg('g27_revs')||{};
-  const today=new Date();today.setHours(0,0,0,0);
-  const overdues=[];
-  Object.entries(data).forEach(([k,item])=>{
-    const base=new Date(item.scheduledOn);
-    REV_DAYS.forEach(d=>{
-      if(item.done&&item.done[d])return;
-      const dd=new Date(base);dd.setDate(base.getDate()+d);dd.setHours(0,0,0,0);
-      const daysPast=Math.floor((today-dd)/86400000);
-      if(daysPast>=3){
-        const parts=k.split('::');
-        overdues.push({topicKey:k,subjId:parts[0],topicName:parts[1]||k,revDay:d,daysPast});
-      }
-    });
-  });
-  return overdues.sort((a,b)=>b.daysPast-a.daysPast);
+  return items.slice(0,prefs.drills||5);
 }

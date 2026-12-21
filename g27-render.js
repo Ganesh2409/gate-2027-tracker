@@ -8,8 +8,8 @@ function renderNav(){
   const revDue=calRevisionItemsForDate(todayKey()).length;
   return div('nav',[
     div('nav-top',[
-      el('button','ico',[svgIco('refresh')],{onClick:()=>{QI=(QI+1+Math.floor(Math.random()*(QUOTES.length-2)))%QUOTES.length;render()}}),
-      div('nav-quote',['"Cognizant is the cost. GATE is the exit. I will be there, whatever it takes."']),
+      el('button','ico',[svgIco('refresh')],{onClick:()=>{QI=(QI+1)%QUOTES.length;document.querySelector('.nav-quote').textContent=QUOTES[QI]}}),
+      div('nav-quote',[motto]),
       el('button','ico',[svgIco(DARK?'sun':'moon')],{onClick:()=>{DARK=!DARK;ls('g27_dark',DARK);document.getElementById('root').className=DARK?'dk':'';document.body.classList.toggle('dk',DARK);render()}}),
     ]),
     div('nav-stats',[
@@ -24,24 +24,24 @@ function renderNav(){
 }
 
 function renderTabs(){
-  const tabs=[['dashboard','Dashboard'],['master','Master tracker'],['today','Today'],['revision','📅 Revision'],['calendar','🗓 Calendar'],['phases','Phases'],['notes','Notes'],['gaps','Archived gaps'],['resources','Resources']];
+  const tabs=[['dashboard','Dashboard'],['master','Master tracker'],['today','Today'],['revision','📅 Revision'],['calendar','🗓 Calendar'],['phases','Phases'],['notes','Notes'],['gaps','Archived gaps'],['resources','Resources'],['settings','Settings']];
   return div('tabs',tabs.map(([id,label])=>el('button','tab'+(TAB===id?' on':''),[label],{onClick:()=>{TAB=id;ls('g27_tab',id);render()}})));
 }
 
 // ── TIMER ─────────────────────────────────────────────────────
 function renderTimer(){
-  const running=tRunning(),paused=tPaused();
+  const running=POM==='free'?tRunning():pomRunning(),paused=POM==='free'?tPaused():!!lg('g27_pom_paused');
   const elapsed=tElapsed();
   const td=todayKey();const tot=lg('g27_total_'+td)||0;
   const h=Math.floor(tot/3600),m=Math.floor((tot%3600)/60);
   const isPom=POM!=='free';
-  const pomTotal=POM==='pom'?1500:POM==='short'?300:900;
-  const pomSecs=pomRem();
+  const pomTotal=pomLength(POM);
+  const pomSecs=running||paused?pomRem():pomTotal;
   const pomPct=isPom?Math.round((1-pomSecs/pomTotal)*100):0;
 
   return div('card',[
     div('ct',['Study Timer']),
-    div('tmode-row',[['free','Free'],['pom','25 min'],['short','5 min'],['long','15 min']].map(([mode,label])=>el('button','tmode'+(POM===mode?' on':''),[label],{onClick:()=>{POM=mode;if(mode!=='free')pomReset(mode==='pom'?1500:mode==='short'?300:900);render()}}))),
+    div('tmode-row',[['free','Free'],['pom',lengths.pom+' min focus'],['short',lengths.short+' min break'],['long',lengths.long+' min break']].map(([mode,label])=>el('button','tmode'+(POM===mode?' on':''),[label],{onClick:()=>{if(running||paused)return alert('Save or reset the current timer first.');POM=mode;ls('g27_timer_mode',mode);if(mode!=='free')pomReset(pomLength(mode));render()}}))),
     div('timer-face',[
       isPom?(() => {const b=div('tbar');const f=div('tbar-f',[],{id:'g27-pom-bar'});f.style.width=pomPct+'%';b.appendChild(f);return b})():'',
       div('timer-num'+(running?' run':paused?' paused':''),[fmtSecs(isPom?pomSecs:elapsed)],{id:'g27-tmr-num'}),
@@ -49,11 +49,11 @@ function renderTimer(){
       SAVED?div('saved-msg',['✓ Session saved!']):'',
     ].filter(Boolean)),
     div('btns',[
-      !running&&!paused?btn('btn btn-g','▶ Start',()=>{if(POM==='free')tStart();else{pomStart(pomTotal);const std=lg('g27_studied')||{};std[td]=true;ls('g27_studied',std);}render()}):'',
+      !running&&!paused?btn('btn btn-g','▶ Start',()=>{if(POM==='free')tStart();else pomStart(pomTotal);render()}):'',
       running?btn('btn btn-a','⏸ Pause',()=>{if(POM==='free')tPause();else pomPause();render()}):'',
       paused?btn('btn btn-g','▶ Resume',()=>{if(POM==='free')tStart();else pomStart(pomRem());render()}):'',
-      (running||paused)?btn('btn btn-r','✓ Save & Stop',()=>{if(POM==='free')tSaveStop();else pomSaveStop();markStudiedToday();SAVED=true;setTimeout(()=>{SAVED=false;render()},2000);render()}):'',
-      btn('btn btn-gh','Reset',()=>{tReset();pomReset(POM==='pom'?1500:POM==='short'?300:900);render()}),
+      (running||paused)?btn('btn btn-r','✓ Save & Stop',()=>{if(POM==='free')tSaveStop();else pomSaveStop();if(['free','pom'].includes(POM))markStudiedToday();SAVED=true;setTimeout(()=>{SAVED=false;render()},2000);render()}):'',
+      btn('btn btn-gh','Reset',()=>{tReset();pomReset(pomLength(POM));render()}),
     ].filter(Boolean)),
   ]);
 }
@@ -73,8 +73,8 @@ function renderTiles(){
   ];
 
   const revTiles=[
-    ...revDue.map(r=>({id:'rev_'+r.key+'_'+r.day,label:'Revise: '+r.topic,desc:'Day '+r.day+' reminder — quick review, 5 PYQs on this topic',tag:'rev',isRev:true,revKey:r.key,revDay:r.day})),
-    ...getRevDueToday_manual().map(r=>({id:'mrev_'+r.key+'_'+r.day,label:'Revise: '+r.topic,desc:'Day '+r.day+' spaced rep — quick review + 5 PYQs on this topic',tag:'rev',isRev:true,revKey:r.key,revDay:r.day,isManual:true})),
+    ...revDue.map(r=>({id:'rev_'+r.key+'_'+r.day,label:'Revise: '+r.topic,desc:'Day '+reviewOffset(r.day)+' reminder — quick review, '+(prefs.practice||5)+' PYQs on this topic',tag:'rev',isRev:true,revKey:r.key,revDay:r.day})),
+    ...getRevDueToday_manual().map(r=>({id:'mrev_'+r.key+'_'+r.day,label:'Revise: '+r.topic,desc:'Day '+reviewOffset(r.day)+' spaced rep — quick review + '+(prefs.practice||5)+' PYQs on this topic',tag:'rev',isRev:true,revKey:r.key,revDay:r.day,isManual:true})),
   ];
 
   const list=div('tile-list');
@@ -197,7 +197,7 @@ function calInput(label,type,name,value='',options){
 }
 function calStudySummary(k){
   const logs=calLogs()[k]||[];const mins=Math.floor((lg('g27_total_'+k)||0)/60);const wins=lg('g27_win_'+k)||{};const tiles=Object.values(lg('g27_tile_done_'+k)||{}).filter(Boolean).length;
-  return {logs,mins,wins,tiles,has:mins>0||Object.values(wins).some(Boolean)||tiles>0||logs.length>0||!!(lg('g27_studied')||{})[k]};
+  return {logs,mins,wins,tiles,has:dailyActivity(k).length>0||mins>0||Object.values(wins).some(Boolean)||tiles>0||logs.length>0||!!(lg('g27_studied')||{})[k]};
 }
 function calMarkEvent(id){const ev=calEvents();const item=ev.find(e=>e.id===id);if(item){item.done=!item.done;calSaveEvents(ev);render();}}
 function calDeleteEvent(id){calSaveEvents(calEvents().filter(e=>e.id!==id));render();}
@@ -220,7 +220,7 @@ function calRevisionItemsForDate(dateStr){
       const baseStr=item&&item[baseField]; if(!baseStr)return;
       const base=new Date(baseStr+'T12:00:00'); if(Number.isNaN(base.getTime()))return;
       REV_DAYS.forEach(day=>{
-        const due=new Date(base); due.setDate(due.getDate()+day); const dueKey=dateKey(due);
+        const due=new Date(base); due.setDate(due.getDate()+reviewOffset(day)); const dueKey=dateKey(due);
         const done=!!(item.done&&item.done[day]); if(done)return;
         const parts=key.split('::'); const topic=parts.slice(1).join('::');
         // Show scheduled markings on their real due date. Carry overdue items forward
@@ -248,10 +248,11 @@ function calCompleteRevision(item){
 }
 function calRevisionRow(item){
   const stage=(item.kind==='subject'?'R':'D')+item.day;
+  const shown=item.kind==='subject'?stage:'D'+reviewOffset(item.day);
   const row=div('cal-item',[div('cal-item-main',[
     div('cal-item-title',[calSubjectName(item.subj)+' · '+item.topic]),
     div('cal-item-meta',[(item.overdue?'Overdue · ':'Due · ')+fmtDate(item.dueDate)+' · '+reviewTasks[stage]])
-  ]),div('cal-chip'+(item.overdue?' missed':''),[stage])]);
+  ]),div('cal-chip'+(item.overdue?' missed':''),[shown])]);
   if(item.kind==='subject')row.append(btn('cal-icon-btn','Record',()=>openSubjectReview(item.subj)));
   else if(item.dueDate<=todayKey())row.append(btn('cal-icon-btn','Complete',()=>calCompleteRevision(item)));
   return row;
@@ -268,56 +269,28 @@ function renderCalendar(){
     const cell=btn(classes,'',()=>{CAL_SELECTED=k;render();});const num=div('cal-day-num',[String(d.getDate())]);cell.appendChild(num);
     // Compact, topic-level revision labels inside each date, like the original reference calendar.
     const labels=div('cal-day-labels');
-    revs.slice(0,3).forEach(r=>{const pill=div('cal-rev-label d'+r.day,[r.subj+': '+r.topic+' · D'+r.day]);pill.title=calSubjectName(r.subj)+' — '+r.topic+' · D'+r.day+(r.overdue?' (overdue)':'');labels.appendChild(pill);});
+    revs.slice(0,3).forEach(r=>{const pill=div('cal-rev-label d'+r.day,[r.subj+': '+r.topic+' · '+(r.kind==='subject'?'R'+r.day:'D'+reviewOffset(r.day))]);pill.title=calSubjectName(r.subj)+' — '+r.topic+' · '+(r.kind==='subject'?'R'+r.day:'D'+reviewOffset(r.day))+(r.overdue?' (overdue)':'');labels.appendChild(pill);});
     if(study.has&&!revs.length)labels.appendChild(el('span','cal-dot study',[],{title:'Study recorded'}));
     dayEvents.slice(0,1).forEach(e=>{const pill=div('cal-rev-label event-label',[e.title]);pill.title=e.title;labels.appendChild(pill);});
     if(revs.length>3){labels.appendChild(div('cal-item-meta',['+'+(revs.length-3)+' more']));}
     cell.appendChild(labels);grid.appendChild(cell);
   }
-  header.appendChild(grid);const legend=div('cal-legend');[['cal-dot study','Study history'],['cal-dot revision','D3 / D7 / D14 revision'],['cal-dot event','Upcoming event'],['cal-dot done','Completed event']].forEach(([cls,label])=>{const item=div('');item.appendChild(el('span',cls));item.appendChild(document.createTextNode(label));legend.appendChild(item);});header.appendChild(legend);wrap.appendChild(header);
+  header.appendChild(grid);const legend=div('cal-legend');[['cal-dot study','Study history'],['cal-dot revision',intervals.map(d=>'D'+d).join(' / ')+' revision'],['cal-dot event','Upcoming event'],['cal-dot done','Completed event']].forEach(([cls,label])=>{const item=div('');item.appendChild(el('span',cls));item.appendChild(document.createTextNode(label));legend.appendChild(item);});header.appendChild(legend);wrap.appendChild(header);
   const selected=calStudySummary(CAL_SELECTED);const dayEvents=evs.filter(e=>e.date===CAL_SELECTED).sort((a,b)=>(a.time||'').localeCompare(b.time||''));
   const details=div('card',[div('ct',['Selected day']),div('cal-month',[new Date(CAL_SELECTED+'T12:00:00').toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})])]);
+  for(const r of dailyActivity(CAL_SELECTED)){
+    const fields=[r.lectures!=null?r.lectures+' lectures':'',r.hours!=null?r.hours+' h':'',r.attempt!=null?r.attempt+' PYQs':'',r.revision==='Yes'?'Revised':'',r.notes==='Yes'?'Notes updated':''];
+    details.append(div('cal-item',[div('cal-item-main',[div('cal-item-title',[calSubjectName(r.subject)+' / Daily']),div('cal-item-meta',[fields.filter(Boolean).join(', ')])])]));
+  }
   if(selected.logs.length){selected.logs.forEach((log,i)=>{const row=div('cal-item');const main=div('cal-item-main',[div('cal-item-title',[log.subjectName||calSubjectName(log.subject)]),div('cal-item-meta',[[log.activity,log.topic,log.minutes?log.minutes+' min':''].filter(Boolean).join(' · ')])]);row.appendChild(main);row.appendChild(btn('cal-icon-btn','×',()=>{const all=calLogs();all[CAL_SELECTED]=(all[CAL_SELECTED]||[]).filter((_,j)=>j!==i);if(!all[CAL_SELECTED].length)delete all[CAL_SELECTED];ls('g27_calendar_logs',all);render();}));details.appendChild(row);});}
   if(selected.mins||Object.values(selected.wins).some(Boolean)||selected.tiles){const meta=div('cal-item-meta',['Existing tracker record: '+(selected.mins?selected.mins+' minutes timer time':'')+(Object.values(selected.wins).some(Boolean)?' · '+Object.values(selected.wins).filter(Boolean).length+' daily wins':'')+(selected.tiles?' · '+selected.tiles+' tasks completed':'')]);details.appendChild(meta);}
   if(!selected.has)details.appendChild(div('cal-empty',['No study activity recorded for this date yet. Add a study log below, or use the timer and daily tasks to build your history.']));
-  const dayRevisions=calRevisionItemsForDate(CAL_SELECTED);details.appendChild(div('ct',['Revisions due / carried forward · '+dayRevisions.length]));if(dayRevisions.length)dayRevisions.forEach(r=>details.appendChild(calRevisionRow(r)));else details.appendChild(div('cal-empty',['No D3 / D7 / D14 revisions due on this date.']));
+  const dayRevisions=calRevisionItemsForDate(CAL_SELECTED);details.appendChild(div('ct',['Revisions due / carried forward · '+dayRevisions.length]));if(dayRevisions.length)dayRevisions.forEach(r=>details.appendChild(calRevisionRow(r)));else details.appendChild(div('cal-empty',['No revisions due on this date.']));
   wrap.appendChild(details);return wrap;
 }
 
-// ── SPRINT PLAN (kept, removed from dashboard) ────────────────
-function renderSprintPlan(){
-  const today=new Date();today.setHours(0,0,0,0);
-  const overallPct=ovPct();
-  const lbl=div('');lbl.style.cssText='display:flex;justify-content:space-between;font-size:10px;color:var(--tx3);margin-bottom:4px';
-  const ls1=document.createElement('span');ls1.textContent='Overall Syllabus';
-  const ls2=document.createElement('span');ls2.textContent=overallPct+'%';
-  lbl.appendChild(ls1);lbl.appendChild(ls2);
-  const progressWrap=div('');progressWrap.style.marginBottom='12px';progressWrap.appendChild(lbl);progressWrap.appendChild(pbr(overallPct));
-
-  const rows=PHASES.map(ph=>{
-    const st=phStatus(ph),pct=phPct(ph),isActive=st==='active',isDone=st==='done';
-    const row=div('sprint-row'+(isActive?' active-row':''));
-    const statusEl=div('sprint-status '+(isDone?'s-done':isActive?'s-active':'s-soon'));
-    statusEl.textContent=isDone?'✓ Done':isActive?'Active':'Soon';
-    const descEl=div('sprint-desc');
-    const subs=getPhaseSubjects(ph).map(s=>subjectShortName(s.name)).join(' · ')||phaseTitle(ph);
-    descEl.textContent=subs;
-    if(isActive){const sub=document.createElement('div');sub.style.cssText='font-size:10px;color:var(--acc2);margin-top:2px';sub.textContent=ph.period+' · '+pct+'% done';descEl.appendChild(sub);}
-    else if(isDone){const sub=document.createElement('div');sub.style.cssText='font-size:10px;color:var(--suc);margin-top:2px';sub.textContent=ph.period+' · '+pct+'% done';descEl.appendChild(sub);}
-    else{const sub=document.createElement('div');sub.style.cssText='font-size:10px;color:var(--tx3);margin-top:2px';sub.textContent=ph.period;descEl.appendChild(sub);}
-    const daysEl=div('sprint-days '+(isDone?'s-done':isActive?'s-active':'s-soon'));
-    if(isDone){daysEl.textContent='done';}
-    else if(isActive){const left=Math.max(0,Math.ceil((ph.end-today)/86400000));daysEl.textContent=left+'d left';}
-    else{const inD=Math.max(0,Math.ceil((ph.start-today)/86400000));daysEl.textContent='in '+inD+'d';}
-    row.appendChild(statusEl);row.appendChild(descEl);row.appendChild(daysEl);
-    return row;
-  });
-  return div('card',[div('ct',['5-Month Sprint Plan']),progressWrap,...rows]);
-}
-
-// ── STUDY HEATMAP ─────────────────────────────────────────────
 function renderHeatmap(){
-  const WEEKS=26,MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const WEEKS=prefs.heat||26,MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const today=new Date();today.setHours(0,0,0,0);
   const startDay=new Date(today);startDay.setDate(today.getDate()-(WEEKS*7-1));
 
@@ -361,14 +334,14 @@ function renderHeatmap(){
   swatches.forEach(s=>{const sw=document.createElement('span');sw.className='hm-swatch';sw.style.background=s.bg;sw.title=s.lbl;legend.appendChild(sw);});
   legend.appendChild(document.createTextNode(' More'));
 
-  return div('card',[div('ct',['Study Heatmap — Last 26 Weeks']),div('heatmap-wrap',[monthRow,grid]),legend]);
+  return div('card',[div('ct',['Study Heatmap — Last '+WEEKS+' Weeks']),div('heatmap-wrap',[monthRow,grid]),legend]);
 }
 
 // ── SESSION HISTORY ───────────────────────────────────────────
 function renderSessionHistory(){
   const WIN_LBL={lecture:'Lecture',dpp:'DPP',recall:'Recall',pyq:'PYQ'};
   const today=new Date();const entries=[];
-  for(let i=1;i<=30;i++){
+  for(let i=1;i<=(prefs.history||30);i++){
     const d=new Date(today);d.setDate(today.getDate()-i);
     const k=dateKey(d);
     const mins=Math.floor((lg('g27_total_'+k)||0)/60);
@@ -393,7 +366,7 @@ function renderSessionHistory(){
   const det=document.createElement('details');
   const sum=document.createElement('summary');
   sum.className='next-summary';
-  sum.innerHTML='Session History — Last 30 Days <span class="next-count">'+entries.length+' days</span>';
+  sum.innerHTML='Session History — Last '+(prefs.history||30)+' Days <span class="next-count">'+entries.length+' days</span>';
   det.appendChild(sum);
   rows.forEach(r=>det.appendChild(r));
   return div('card',[det]);
@@ -490,6 +463,7 @@ function renderPYQTracker(){
   const paperYears=pyqSubj?pyqSubj.topics.map(t=>t.n):['GATE CS 2024','GATE CS 2023','GATE CS 2022','GATE CS 2021','GATE CS 2020'];
 
   const sel=document.createElement('select');sel.className='pyq-sel';
+  if(!paperYears.includes(PYQ_PAPER))PYQ_PAPER=paperYears[0];
   paperYears.forEach(yr=>{const o=document.createElement('option');o.value=yr;o.textContent=yr;if(yr===PYQ_PAPER)o.selected=true;sel.appendChild(o);});
   sel.onchange=e=>{PYQ_PAPER=e.target.value;};
 
@@ -509,8 +483,8 @@ function renderPYQTracker(){
 
   const logBtn=el('button','pyq-log-btn',['Log Score'],{onClick:()=>{
     const s=parseFloat(PYQ_SCORE);
-    const t=parseFloat(PYQ_TOTAL)||65;
-    if(isNaN(s)||s<0)return;
+    const t=Number(PYQ_TOTAL);
+    if(!Number.isFinite(s)||s<0||!Number.isInteger(t)||t<1||t>200||s>t)return alert('Check the score and maximum total.');
     const ex=lg('g27_pyq_scores')||[];
     ex.unshift({id:'pyq_'+Date.now(),paper:PYQ_PAPER,score:s,total:t,date:todayKey()});
     ls('g27_pyq_scores',ex);
@@ -559,34 +533,6 @@ function renderPYQTracker(){
   return div('card',[div('ct',['PYQ Score Tracker']),hint,formRow,body].filter(Boolean));
 }
 
-// ── REVISION OVERDUE ALERT (Feature 4) ───────────────────────
-function renderOverdueAlert(){
-  const overdues=getOverdueRevisions();
-  if(!overdues.length)return null;
-
-  const header=div('overdue-title');
-  header.textContent='⚠ '+overdues.length+' revision'+(overdues.length>1?'s':'')+' overdue 3+ days — revise now!';
-
-  const rows=overdues.map(item=>{
-    const row=div('overdue-item');
-    const info=div('');info.style.flex='1';info.style.minWidth='0';
-    const topicEl=div('overdue-topic');topicEl.textContent=item.topicName;
-    const meta=div('overdue-meta');meta.textContent=item.subjId.toUpperCase()+' · D'+item.revDay+' · '+item.daysPast+'d overdue';
-    info.appendChild(topicEl);info.appendChild(meta);
-    const doneBtn=el('button','overdue-done-btn',['Mark Done'],{onClick:()=>{
-      const data=lg('g27_revs')||{};
-      if(data[item.topicKey]){data[item.topicKey].done=data[item.topicKey].done||{};data[item.topicKey].done[item.revDay]=true;ls('g27_revs',data);}
-      markStudiedToday();
-      render();
-    }});
-    row.appendChild(info);row.appendChild(doneBtn);
-    return row;
-  });
-
-  return div('overdue-card',[header,...rows]);
-}
-
-// ── TODAY ─────────────────────────────────────────────────────
 function renderToday(){return div('',[renderTiles(),renderTimer()])}
 
 // ── PHASES ────────────────────────────────────────────────────
@@ -594,13 +540,14 @@ function renderPhases(){
  const highlighted=revGetHighlighted();
  return div('',PHASES.map(ph=>{
   const pct=phPct(ph),st=phStatus(ph),isEx=EXP===ph.id,subjects=getPhaseSubjects(ph);
-  const hdr=div('ph-hdr',[div('',[(()=>{const r=document.createElement('div');r.style.cssText='display:flex;align-items:center;gap:6px;margin-bottom:2px';const n=div('ph-name');n.textContent=phaseTitle(ph);const b=div('badge '+(st==='done'?'b-done':st==='active'?'b-act':'b-soon'));b.textContent=st;r.appendChild(n);r.appendChild(b);return r})(),(()=>{const m=div('ph-meta');m.textContent=ph.period+' · '+subjects.length+' subject(s)';return m})()]),(()=>{const p=div('ph-pct');p.textContent=pct+'%';return p})()]);
+  const hdr=div('ph-hdr',[div('',[(()=>{const r=document.createElement('div');r.style.cssText='display:flex;align-items:center;gap:6px;margin-bottom:2px';const n=div('ph-name');n.textContent=phaseTitle(ph);const b=div('badge '+(st==='done'?'b-done':st==='active'?'b-act':st==='overdue'?'b-late':'b-soon'));b.textContent=st;r.appendChild(n);r.appendChild(b);return r})(),(()=>{const m=div('ph-meta');m.textContent=ph.period+' · '+subjects.length+' subject(s)';return m})()]),(()=>{const p=div('ph-pct');p.textContent=pct+'%';return p})()]);
   hdr.addEventListener('click',()=>{EXP=isEx?null:ph.id;EXS=null;render()});
   const c=div('card');
   c.addEventListener('dragover',e=>{if(SUBJECT_DRAG){e.preventDefault();c.classList.add('phase-drop-active');}});
   c.addEventListener('dragleave',()=>c.classList.remove('phase-drop-active'));
   c.addEventListener('drop',e=>{if(!SUBJECT_DRAG)return;e.preventDefault();c.classList.remove('phase-drop-active');moveSubjectToPhase(SUBJECT_DRAG,ph.id);SUBJECT_DRAG=null;render();});
   c.appendChild(hdr);c.appendChild((()=>{const b=div('pbg');b.style.margin='10px 0 6px';const f=div('pf'+(pct===100?' g':''));f.style.width=pct+'%';b.appendChild(f);return b})());
+  c.appendChild(phaseEditor(ph));
   if(isEx){const body=div('');body.style.marginTop='4px';
    if(!subjects.length){body.appendChild(div('phase-empty',['Drop subjects here.']));}
    subjects.forEach(subj=>{
@@ -754,7 +701,7 @@ function renderRevision(){
 
   const subjCards=REV_SUBJECTS_LIST.map(subj=>{
     const entries=Object.entries(manualData).filter(([k])=>k.startsWith(subj.id+'::')).map(([k,v])=>({key:k,topic:k.split('::')[1],...v}));
-    const dueCount=entries.filter(e=>REV_DAYS.some(d=>{const base=new Date(e.learnedOn);const dd=new Date(base);dd.setDate(base.getDate()+d);return dateKey(dd)===today&&!(e.done&&e.done[d]);})).length;
+    const dueCount=entries.filter(e=>REV_DAYS.some(d=>{const base=new Date(e.learnedOn+'T12:00:00');const dd=new Date(base);dd.setDate(base.getDate()+reviewOffset(d));return dateKey(dd)===today&&!(e.done&&e.done[d]);})).length;
     const isExp=REV_EXP===subj.id;
 
     const hdr=div('rev-subj-hdr',[
@@ -785,15 +732,15 @@ function renderRevision(){
       if(entries.length===0){const em=div('note-zone-empty');em.textContent='No subtopics logged yet. Add what you studied today.';body.appendChild(em);}
       else{
         entries.sort((a,b)=>b.learnedOn.localeCompare(a.learnedOn)).forEach(entry=>{
-          const anyDue=REV_DAYS.some(d=>{const base=new Date(entry.learnedOn);const dd=new Date(base);dd.setDate(base.getDate()+d);return dateKey(dd)===today&&!(entry.done&&entry.done[d]);});
+          const anyDue=REV_DAYS.some(d=>{const base=new Date(entry.learnedOn+'T12:00:00');const dd=new Date(base);dd.setDate(base.getDate()+reviewOffset(d));return dateKey(dd)===today&&!(entry.done&&entry.done[d]);});
           const row=div('rev-topic-row'+(anyDue?' due-row':''));
           const nm=div('rev-topic-name');nm.textContent=entry.topic;
           const dt=div('rev-topic-date');dt.textContent=fmtDate(entry.learnedOn);
           const pills=div('rev-pills',REV_DAYS.map(d=>{
-            const base=new Date(entry.learnedOn);const dd=new Date(base);dd.setDate(base.getDate()+d);
+            const base=new Date(entry.learnedOn+'T12:00:00');const dd=new Date(base);dd.setDate(base.getDate()+reviewOffset(d));
             const dk=dateKey(dd);const isDone=entry.done&&entry.done[d];const isDue=dk===today&&!isDone;
             const pill=div('rev-day-pill '+(isDone?'done-pill':isDue?'due':'pending'));
-            pill.textContent='D'+d+(isDone?' ✓':'');pill.title='Due: '+fmtDate(dk);
+            pill.textContent='D'+reviewOffset(d)+(isDone?' ✓':'');pill.title='Due: '+fmtDate(dk);
             pill.onclick=()=>{const md=lg('g27_rev_manual')||{};if(!md[entry.key])return;md[entry.key].done=md[entry.key].done||{};md[entry.key].done[d]=!isDone;ls('g27_rev_manual',md);render();};
             return pill;
           }));
@@ -836,16 +783,7 @@ function renderGaps(){
 }
 
 // ── RESOURCES ─────────────────────────────────────────────────
-function renderFooter(){return div('footer-mantra',['Cognizant is the cost. GATE is the exit. I will be there, whatever it takes.'])}
-function renderResources(){
-  const res=div('card',[div('ct',['Resource Stack']),...RESOURCES.map(r=>{
-    return div('res-row',[div('res-dot'),(() => {const d=div('');const n=div('res-name');n.textContent=r.name;const ds=div('res-desc');ds.textContent=r.desc;d.appendChild(n);d.appendChild(ds);return d})(),(() => {const a=document.createElement('a');a.href=r.url;a.target='_blank';a.style.cssText='font-size:11px;color:var(--acc);text-decoration:none;font-weight:700;flex-shrink:0';a.textContent='Open →';return a})()]);
-  })]);
-  const wt=div('card',[div('ct',['GATE CS Subject Weightage']),...[['Engineering Maths','10–13 marks','🔴'],['DSA','10–12 marks','🔴'],['Algorithms','8–10 marks','🔴'],['OS','8–10 marks','🔴'],['DBMS','8–10 marks','🔴'],['Computer Networks','7–9 marks','🔴'],['TOC','6–8 marks','🟡'],['Compiler Design','5–7 marks','🟡'],['COA','5–7 marks','🟡'],['Digital Logic','4–6 marks','🟡'],['Discrete Maths','3–5 marks','🟡'],['General Aptitude','15 marks','🟢']].map(([s,m,dot])=>{const r=document.createElement('div');r.style.cssText='display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--br);font-size:13px';const l=document.createElement('span');l.style.color='var(--tx)';l.textContent=dot+' '+s;const p=document.createElement('span');p.style.cssText='color:var(--acc);font-weight:700';p.textContent=m;r.appendChild(l);r.appendChild(p);return r;})]);
-  return div('',[res,wt]);
-}
-
-// ── SVG ───────────────────────────────────────────────────────
+function renderFooter(){return div('footer-mantra',[motto])}
 function svgIco(name){
   const s=document.createElementNS('http://www.w3.org/2000/svg','svg');
   s.setAttribute('width','14');s.setAttribute('height','14');s.setAttribute('viewBox','0 0 24 24');s.setAttribute('fill','none');s.setAttribute('stroke','currentColor');s.setAttribute('stroke-width','2');s.setAttribute('stroke-linecap','round');s.setAttribute('stroke-linejoin','round');
@@ -857,13 +795,13 @@ function svgIco(name){
 
 // ── IN-PLACE TIMER UPDATE ─────────────────────────────────────
 function updateTimerDisplay(){
-  const running=tRunning(),paused=tPaused();
+  const running=POM==='free'?tRunning():pomRunning(),paused=POM==='free'?tPaused():!!lg('g27_pom_paused');
   const elapsed=tElapsed();
   const td=todayKey();
   const tot=lg('g27_total_'+td)||0;
   const h=Math.floor(tot/3600),m=Math.floor((tot%3600)/60);
   const isPom=POM!=='free';
-  const pomTotal=POM==='pom'?1500:POM==='short'?300:900;
+  const pomTotal=pomLength(POM);
   const pomSecs=isPom?pomRem():0;
   const display=isPom?pomSecs:elapsed;
   const pomPct=isPom?Math.round((1-pomSecs/pomTotal)*100):0;
@@ -911,6 +849,7 @@ function render(){
   else if(TAB==='calendar')main.appendChild(renderCalendar());
   else if(TAB==='notes')main.appendChild(renderNotes());
   else if(TAB==='gaps')main.appendChild(renderGaps());
+  else if(TAB==='settings')main.appendChild(renderSettings());
   else if(TAB==='resources')main.appendChild(renderResources());
   main.appendChild(renderFooter());
   root.appendChild(main);
