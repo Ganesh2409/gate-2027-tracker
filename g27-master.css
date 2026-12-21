@@ -1,0 +1,35 @@
+.elapsedReset{background:transparent;border:0;color:var(--acc2);font:600 17px sans-serif;cursor:pointer;padding:0 4px}
+.master{font-size:13px;line-height:1.55;color:var(--tx);min-width:0}
+.master h3{font-size:16px;margin:10px 0}
+.master p{margin:10px 0;color:var(--tx2)}
+.master .warn{color:var(--dan);font-weight:600}
+.master .metrics,.master .entry{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px;align-items:end}
+.master .metrics>div{background:var(--bg3);padding:10px;border-radius:10px;font-size:11px}
+.master strong{display:block;font:700 21px monospace;color:var(--acc2)}
+.master .scroll{overflow:auto;margin:14px 0;max-height:65vh}
+.master table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}
+.master th,.master td{padding:8px;border-bottom:1px solid var(--br);white-space:nowrap;max-width:300px}
+.master td{white-space:normal;min-width:65px;overflow-wrap:anywhere}
+.master td:first-child{min-width:109px}
+.master th{position:sticky;top:0;background:var(--bg3)}
+.master button,.master input,.master select{font:inherit;color:var(--tx);border:1px solid var(--br2);padding:8px;border-radius:8px;background:var(--bg2);max-width:100%}
+.master button{cursor:pointer}
+.master button:hover{border-color:var(--acc)}
+.master .primary{background:#914408;color:white}
+.master .switches{display:flex;flex-wrap:wrap;gap:5px;margin:16px 0}
+.master label{font-size:12px;min-width:0}
+.master label>*{display:block;width:100%}
+.master .entry{padding:12px;background:var(--bg3);border-radius:12px}
+.examClock{position:relative}
+.examClock select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.examClock:focus-within,.examClock:hover{border-color:var(--acc)}
+.examColon{color:var(--acc);padding:0 1px}
+.nav-stats .stat{display:flex;flex-direction:column;align-items:center;justify-content:center}
+.elapsedReset{line-height:1;vertical-align:middle}
+@media(max-width:480px){.nav-stats .stat{padding:4px 7px}.nav-stats{gap:4px}}
+.reviewPanel .cal-item{flex-wrap:wrap}
+.reviewPanel .cal-item-main{flex:1 1 160px}
+.reviewPanel .cal-item-meta{white-space:normal;color:var(--tx2)}
+.reviewPanel .cal-icon-btn{width:auto;height:auto}
+.reviewPanel>button{margin-top:8px}
+.reviewPanel p strong{display:inline;font:600 13px Sora,sans-serif}

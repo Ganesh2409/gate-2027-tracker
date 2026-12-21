@@ -1,0 +1,7 @@
+# Browser exports, backups and local previews stay private.
+*.zip
+*.json
+*.png
+*.txt
+.env*
+node_modules/
