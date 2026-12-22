@@ -6,13 +6,14 @@ function lg(k){try{const v=localStorage.getItem(k);return v!==null?JSON.parse(v)
 function ls(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
 
 // ── ACCURATE TIMER ────────────────────────────────────────────
-function tElapsed(){const acc=lg('g27_acc')||0;const st=lg('g27_sta');if(!st)return acc;return acc+Math.floor((Date.now()-st)/1000)}
+function tElapsed(){return Math.floor(tSeconds())}
+function tSeconds(){const acc=lg('g27_acc')||0;const st=lg('g27_sta');if(!st)return acc;return acc+Math.max(0,Date.now()-st)/1000}
 function tStart(){if(lg('g27_sta'))return;ls('g27_sta',Date.now());const std=lg('g27_studied')||{};std[todayKey()]=true;ls('g27_studied',std)}
-function tPause(){ls('g27_acc',tElapsed());ls('g27_sta',null)}
-function tSaveStop(){const td=todayKey();ls('g27_total_'+td,(lg('g27_total_'+td)||0)+tElapsed());ls('g27_acc',0);ls('g27_sta',null)}
-function tReset(){ls('g27_acc',0);ls('g27_sta',null)}
+function tPause(){ls('g27_acc',tSeconds());ls('g27_free_paused',true);ls('g27_sta',null)}
+function tSaveStop(){const td=todayKey();ls('g27_total_'+td,(lg('g27_total_'+td)||0)+tElapsed());tReset()}
+function tReset(){ls('g27_free_paused',false);ls('g27_acc',0);ls('g27_sta',null)}
 function tRunning(){return!!lg('g27_sta')}
-function tPaused(){return!tRunning()&&(lg('g27_acc')||0)>0}
+function tPaused(){return!tRunning()&&((lg('g27_acc')||0)>0||!!lg('g27_free_paused'))}
 function pomStart(s){ls('g27_pom_paused',false);if(lg('g27_pst'))return;ls('g27_ptot',s);ls('g27_pst',Date.now())}
 function pomPause(){ls('g27_pom_paused',true);ls('g27_ptot',pomRem());ls('g27_pst',null)}
 function pomRem(){const tot=lg('g27_ptot')||0;const st=lg('g27_pst');if(!st)return tot;return Math.max(0,tot-Math.floor((Date.now()-st)/1000))}
@@ -191,6 +192,64 @@ function setFloatOpacity(op){
   if(FT_OP_VAL)FT_OP_VAL.textContent=clamped+'%';
   if(FT_OP_RANGE&&String(FT_OP_RANGE.value)!==String(clamped))FT_OP_RANGE.value=String(clamped);
 }
+function startStudy(){if(POM==='free')tStart();else pomStart(pomLength(POM));
+  render();
+  if(popButton&&!timerWindow)popTimer();
+}
+function pauseStudy(){if(POM==='free')tPause();else pomPause();render()}
+function resumeStudy(){if(POM==='free')tStart();else pomStart(pomRem());render()}
+function saveStudy(){if(POM==='free')tSaveStop();else pomSaveStop();if(['free','pom'].includes(POM))markStudiedToday();SAVED=true;setTimeout(()=>{SAVED=false;render()},2000);render()}
+function resetStudy(){tReset();pomReset(pomLength(POM));render()}
+let timerWindow=null,openingTimer=false,popButton;
+function timerRunning(){return POM==='free'?tRunning():pomRunning()}
+function timerPaused(){return POM==='free'?tPaused():!!lg('g27_pom_paused')}
+function fitTimer(){
+  if(timerWindow||!FT_EL.offsetWidth)return;
+  const rect=FT_EL.getBoundingClientRect();
+  FT_EL.style.left=Math.max(0,Math.min(innerWidth-rect.width,rect.left))+'px';
+  FT_EL.style.top=Math.max(0,Math.min(innerHeight-rect.height,rect.top))+'px';
+}
+function returnTimer(win){
+  if(timerWindow!==win)return;
+  timerWindow=null;
+  syncDesktopButton();
+  document.body.append(FT_EL);
+  popButton.textContent='Pop out';
+  updateFloatingTimerUI();
+  fitTimer();
+}
+function syncDesktopButton(){
+  const button=document.getElementById('desktop-timer');
+  if(button)button.textContent=timerWindow?'Return to page':'Always on top';
+}
+async function popTimer(){
+  if(timerWindow){timerWindow.close();return}
+  if(openingTimer)return;
+  openingTimer=true;
+  let win;
+  try{
+    win=await window.documentPictureInPicture.requestWindow({width:270,height:210});
+    if(!timerRunning()&&!timerPaused()){win.close();return}
+    timerWindow=win;
+    syncDesktopButton();
+    win.addEventListener('pagehide',()=>returnTimer(win),{once:true});
+    const doc=win.document;
+    doc.title='Study timer';
+    const style=doc.createElement('style');
+    style.textContent=document.querySelector('style').textContent.replace(/@import[^\n]+/g,'')+
+      'body{margin:0;padding:0}.float-timer{position:static;width:100%;box-shadow:none}.float-drag{display:none}';
+    doc.head.append(style);
+    // Move the same controls so both views use the tracker's state and handlers.
+    doc.body.append(FT_EL);
+    popButton.textContent='Dock';
+    updateTimerDisplay();
+    win.setInterval(updateTimerDisplay,1000);
+  }catch{
+    if(win){returnTimer(win);win.close()}
+    popButton.textContent='Retry pop-out';
+    popButton.title='Window unavailable. Timer continues here.';
+  }finally{openingTimer=false}
+}
 function ensureFloatTimer(){
   if(FT_EL)return;
   FT_EL=document.createElement('div');FT_EL.className='float-timer hidden';
@@ -205,11 +264,18 @@ function ensureFloatTimer(){
   const row2=document.createElement('div');row2.className='float-row single';
   FT_BTN_RESET=document.createElement('button');FT_BTN_RESET.className='float-btn reset';FT_BTN_RESET.textContent='Reset';
   row2.appendChild(FT_BTN_RESET);
+  if(window.documentPictureInPicture?.requestWindow){
+    row2.className='float-row';
+    popButton=btn('float-btn reset','Pop out',popTimer);
+    popButton.title='Toggle always-on-top study timer';
+    row2.append(popButton);
+  }
 
   const opWrap=document.createElement('div');opWrap.className='float-op-wrap';
-  const opLbl=document.createElement('div');opLbl.className='float-op-lbl';opLbl.textContent='Opacity Slider';
+  const opLbl=document.createElement('div');opLbl.className='float-op-lbl';opLbl.textContent='Timer content opacity';
+  opLbl.title='Fades the timer controls only. The desktop window stays opaque.';
   const opRow=document.createElement('div');opRow.className='float-op-row';
-  FT_OP_RANGE=document.createElement('input');FT_OP_RANGE.type='range';FT_OP_RANGE.min='20';FT_OP_RANGE.max='100';FT_OP_RANGE.step='1';FT_OP_RANGE.className='float-op-range';
+  FT_OP_RANGE=document.createElement('input');FT_OP_RANGE.type='range';FT_OP_RANGE.setAttribute('aria-label',opLbl.textContent);FT_OP_RANGE.min='20';FT_OP_RANGE.max='100';FT_OP_RANGE.step='1';FT_OP_RANGE.className='float-op-range';
   FT_OP_VAL=document.createElement('div');FT_OP_VAL.className='float-op-val';FT_OP_VAL.textContent='92%';
   opRow.appendChild(FT_OP_RANGE);opRow.appendChild(FT_OP_VAL);
   opWrap.appendChild(opLbl);opWrap.appendChild(opRow);
@@ -225,24 +291,9 @@ function ensureFloatTimer(){
 
   FT_OP_RANGE.addEventListener('input',e=>setFloatOpacity(e.target.value));
 
-  FT_BTN_PRIMARY.addEventListener('click',()=>{
-    if(tRunning())tPause();
-    else if(tPaused())tStart();
-    updateFloatingTimerUI();
-    render();
-  });
-  FT_BTN_SAVE.addEventListener('click',()=>{
-    tSaveStop();
-    SAVED=true;
-    setTimeout(()=>{SAVED=false;render();},2000);
-    updateFloatingTimerUI();
-    render();
-  });
-  FT_BTN_RESET.addEventListener('click',()=>{
-    tReset();
-    updateFloatingTimerUI();
-    render();
-  });
+  FT_BTN_PRIMARY.addEventListener('click',()=>timerRunning()?pauseStudy():resumeStudy());
+  FT_BTN_SAVE.addEventListener('click',saveStudy);
+  FT_BTN_RESET.addEventListener('click',resetStudy);
 
   FT_DRAG.addEventListener('mousedown',e=>{
     e.preventDefault();
@@ -275,24 +326,19 @@ function ensureFloatTimer(){
     document.addEventListener('mouseup',FT_UP_HANDLER,{once:true});
   });
 
-  window.addEventListener('resize',()=>{
-    if(!FT_EL)return;
-    const rect=FT_EL.getBoundingClientRect();
-    const nx=Math.max(0,Math.min(window.innerWidth-FT_EL.offsetWidth,rect.left));
-    const ny=Math.max(0,Math.min(window.innerHeight-FT_EL.offsetHeight,rect.top));
-    FT_EL.style.left=nx+'px';
-    FT_EL.style.top=ny+'px';
-  });
+  window.addEventListener('resize',fitTimer);
 }
-function updateFloatingTimerUI(){
+function updateFloatingTimerUI(seconds){
   ensureFloatTimer();
-  const show=tRunning()||tPaused();
+  const running=timerRunning(),show=running||timerPaused();
+  const wasHidden=FT_EL.classList.contains('hidden');
   FT_EL.classList.toggle('hidden',!show);
-  if(!show)return;
-  const elapsed=tElapsed();
-  FT_TIME.textContent=fmtSecs(elapsed);
-  FT_TIME.className='float-time'+(tRunning()?' run':tPaused()?' paused':'');
-  if(tRunning()){
+  if(!show){timerWindow?.close();return}
+  if(timerWindow)timerWindow.document.body.classList.toggle('dk',DARK);
+  if(wasHidden)fitTimer();
+  FT_TIME.textContent=fmtSecs(seconds??(POM==='free'?tElapsed():pomRem()));
+  FT_TIME.className='float-time'+(running?' run':' paused');
+  if(running){
     FT_BTN_PRIMARY.textContent='Pause';
     FT_BTN_PRIMARY.className='float-btn pause';
   }else{

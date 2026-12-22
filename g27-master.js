@@ -16,7 +16,7 @@ function examClock(){
   if(i)digits.append(el('span','examColon',[':']));
   digits.append(el('span','examPart',['00']))
  }
- const caption=div('stat-l examCaption',['GATE '+paper+' \u00b7 '+fmtDate(iso.slice(0,10)).split(' ').slice(0,2).join(' ')+' \u25be']);
+ const caption=div('stat-l examCaption',['GATE '+paper+' \u00b7 '+fmtDate(iso.slice(0,10)).split(' ').slice(0,2).join(' ')+' '+iso.slice(11,16)+' IST \u25be']);
  const clock=div('stat examClock',[digits,caption,select]);
  select.title='Days : hours : minutes : seconds \u00b7 Change tentative session';
  tickExam(clock);
@@ -33,7 +33,7 @@ function tickExam(clock=document.querySelector('.examClock')){
  if(!t)clock.querySelector('.examCaption').textContent='Session started'
 }
 setInterval(()=>tickExam(),1000);
-document.addEventListener('visibilitychange',()=>tickExam());
+
 const reviewTasks={
  D3:'Recall the concept without notes. Check what you missed.',
  D7:'Solve '+(prefs.practice||5)+' topic PYQs without hints. Log the mistakes.',

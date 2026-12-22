@@ -30,7 +30,7 @@ function renderTabs(){
 
 // ── TIMER ─────────────────────────────────────────────────────
 function renderTimer(){
-  const running=POM==='free'?tRunning():pomRunning(),paused=POM==='free'?tPaused():!!lg('g27_pom_paused');
+  const running=timerRunning(),paused=timerPaused();
   const elapsed=tElapsed();
   const td=todayKey();const tot=lg('g27_total_'+td)||0;
   const h=Math.floor(tot/3600),m=Math.floor((tot%3600)/60);
@@ -49,11 +49,13 @@ function renderTimer(){
       SAVED?div('saved-msg',['✓ Session saved!']):'',
     ].filter(Boolean)),
     div('btns',[
-      !running&&!paused?btn('btn btn-g','▶ Start',()=>{if(POM==='free')tStart();else pomStart(pomTotal);render()}):'',
-      running?btn('btn btn-a','⏸ Pause',()=>{if(POM==='free')tPause();else pomPause();render()}):'',
-      paused?btn('btn btn-g','▶ Resume',()=>{if(POM==='free')tStart();else pomStart(pomRem());render()}):'',
-      (running||paused)?btn('btn btn-r','✓ Save & Stop',()=>{if(POM==='free')tSaveStop();else pomSaveStop();if(['free','pom'].includes(POM))markStudiedToday();SAVED=true;setTimeout(()=>{SAVED=false;render()},2000);render()}):'',
-      btn('btn btn-gh','Reset',()=>{tReset();pomReset(pomLength(POM));render()}),
+      !running&&!paused?btn('btn btn-g','▶ Start',startStudy):'',
+      running?btn('btn btn-a','⏸ Pause',pauseStudy):'',
+      paused?btn('btn btn-g','▶ Resume',resumeStudy):'',
+      (running||paused)?btn('btn btn-r','✓ Save & Stop',saveStudy):'',
+      btn('btn btn-gh','Reset',resetStudy),
+      (running||paused)&&window.documentPictureInPicture?.requestWindow
+        ?el('button','btn btn-gh',[timerWindow?'Return to page':'Always on top'],{id:'desktop-timer',onClick:popTimer}):'',
     ].filter(Boolean)),
   ]);
 }
@@ -795,7 +797,7 @@ function svgIco(name){
 
 // ── IN-PLACE TIMER UPDATE ─────────────────────────────────────
 function updateTimerDisplay(){
-  const running=POM==='free'?tRunning():pomRunning(),paused=POM==='free'?tPaused():!!lg('g27_pom_paused');
+  const running=timerRunning(),paused=timerPaused();
   const elapsed=tElapsed();
   const td=todayKey();
   const tot=lg('g27_total_'+td)||0;
@@ -829,7 +831,7 @@ function updateTimerDisplay(){
   const rp=document.getElementById('g27-ring-pct');
   if(rp)rp.textContent=Math.round(ringPct*100)+'%';
 
-  updateFloatingTimerUI();
+  updateFloatingTimerUI(display);
 }
 
 // ── MAIN RENDER ───────────────────────────────────────────────
@@ -856,7 +858,14 @@ function render(){
   updateFloatingTimerUI();
 }
 
-setInterval(()=>{if(tRunning()||pomRunning())updateTimerDisplay();},1000);
+function refreshClocks(){
+  tickExam();
+  if(timerRunning()||timerPaused())updateTimerDisplay();
+}
+document.addEventListener('visibilitychange',refreshClocks);
+window.addEventListener('pageshow',refreshClocks);
+window.addEventListener('focus',refreshClocks);
+setInterval(()=>{if(!timerWindow&&timerRunning())updateTimerDisplay();},1000);
 setInterval(()=>{if(ensureDailyRollover()&&!isDataEntryActive())render();},30000);
 setupNotifications();
 coreLogicSelfCheck();
