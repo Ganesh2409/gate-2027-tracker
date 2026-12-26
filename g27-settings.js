@@ -121,9 +121,18 @@ function renderSettings(){
  };
  return form
 }
+// Validate at the navigation boundary, never when archiving the raw record.
+function resourceURL(value){
+ if(typeof value!=='string')return null;
+ try{
+  const u=new URL(value);
+  if(['https:','http:'].includes(u.protocol)&&!u.username&&!u.password)return u.href;
+ }catch{}
+ return null;
+}
 function renderResources(){
  const key='g27_resources_v1',snapshot=localStorage.getItem(key);
- const items=lg(key)||[
+ const items=snapshot!==null?lg(key):[
   {name:'The GATE Grind',url:'https://thegategrind.online/browse',desc:'Browse previous questions and topic practice',kind:'PYQs'},
   {name:'Curious Bytes',url:'https://curiousbytes.in/',desc:'Study resources and syllabus guides',kind:'Study'},
   {name:'Curious Bytes aptitude',url:'https://curiousbytes.in/gate-aptitude',desc:'Aptitude lessons and practice',kind:'Practice',subject:'apt1'},
@@ -135,10 +144,11 @@ function renderResources(){
   {name:'ExamGOAL',url:'https://room.examgoal.com/',kind:'Study'},
   {name:'The GATE Grind home',url:'https://thegategrind.online/',kind:'Study'}
  ];
- function canonical(url){
-  try{return new URL(url).href}catch{return url}
- }
- const extras=lg(extraKey)||defaults.filter(r=>!items.some(v=>canonical(v.url)===canonical(r.url)));
+ if(!Array.isArray(items)||items.some(v=>!v||typeof v!=='object'||Array.isArray(v)))
+  return div('card',['Unrecognized resource list. Use Settings to download the original records before recovery.']);
+ const extras=extraSnapshot!==null?lg(extraKey):defaults.filter(r=>!items.some(v=>resourceURL(v.url)===resourceURL(r.url)));
+ if(!Array.isArray(extras)||extras.some(v=>!v||typeof v!=='object'||Array.isArray(v)))
+  return div('card',['Unrecognized supplemental links. Use Settings to download the original records before recovery.']);
  const rows=[...items,...extras];
  const root=div('card master library',[el('h3','',['Resources and saved questions'])]);
  const f=el('form','entry');
@@ -172,24 +182,27 @@ function renderResources(){
  }
  f.onsubmit=e=>{
   e.preventDefault();
-  const u=new URL(url.value);
-  if(!['https:','http:'].includes(u.protocol)||u.username||u.password||!title.value.trim())return alert('Use a title and an HTTP or HTTPS link without credentials.');
-  const unchanged=editing&&canonical(editing.url)===u.href;
-  if(!unchanged&&rows.some(r=>canonical(r.url)===u.href))return alert('Already saved. Edit the existing link.');
-  commit(editing,{...(editing||{kind:'Study'}),name:title.value.trim(),url:unchanged?editing.url:u.href})
+  const href=resourceURL(url.value);
+  if(!href||!title.value.trim())return alert('Use a title and an HTTP or HTTPS link without credentials.');
+  const unchanged=editing&&resourceURL(editing.url)===href;
+  if(!unchanged&&rows.some(r=>resourceURL(r.url)===href))return alert('Already saved. Edit the existing link.');
+  commit(editing,{...(editing||{kind:'Study'}),name:title.value.trim(),url:unchanged?editing.url:href})
  };
  function draw(){
   list.replaceChildren();
   rows.forEach(r=>{
-   const tags=r.kind||'';
-   if(filter.value&&filter.value!==tags||![tags,r.name,r.url,r.desc,r.topic,r.subject&&calSubjectName(r.subject)].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))return;
-   const link=el('a','',[r.name],{href:r.url,target:'_blank',rel:'noopener noreferrer'});
-   const row=div('libraryRow',[div('',[link,el('small','',[tags]),el('p','',[r.desc||''])])]);
+   const text=v=>typeof v==='string'?v:JSON.stringify(v)??'';
+   const tags=text(r.kind),name=text(r.name)||'Untitled resource';
+   if(filter.value&&filter.value!==tags||![tags,name,r.url,r.desc,r.topic,r.subject&&calSubjectName(r.subject)].map(text).join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))return;
+   const href=resourceURL(r.url);
+   const link=href?el('a','',[name],{href,target:'_blank',rel:'noopener noreferrer'}):
+    div('blocked-link',[el('strong','',['Link disabled — unsafe or unsupported']),div('',[name]),el('code','',[text(r.url)||'(empty link)'])]);
+   const row=div('libraryRow',[div('',[link,el('small','',[tags]),el('p','',[text(r.desc)])])]);
    const action=r.kind==='Retry'?'Reviewed':'Retry';
    row.append(btn('',action,()=>commit(r,{...r,kind:action})));
    row.append(btn('','Edit',()=>{
-    editing=r;title.value=r.name;url.value=r.url;save.textContent='Save changes';f.append(cancel);title.focus()
-   }),btn('','Remove',()=>{if(confirm('Remove '+r.name+' from your library?'))commit(r)}));
+    editing=r;title.value=text(r.name);url.value=text(r.url);save.textContent='Save changes';f.append(cancel);title.focus()
+   }),btn('','Remove',()=>{if(confirm('Remove '+name+' from your library?'))commit(r)}));
    list.append(row)
   });
   if(!list.children.length)list.append(el('p','',['No matching resources.']))

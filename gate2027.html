@@ -499,11 +499,19 @@ body.dk{background:var(--bg);color:var(--tx);color-scheme:dark}
 <link rel="stylesheet" href="g27-master.css"></head>
 <body>
 <div id="root"></div>
-<script src="g27-data.js"></script>
-<script src="g27-logic.js"></script>
 <script src="g27-backup.js"></script>
-<script src="g27-settings.js"></script>
-<script src="g27-master.js"></script>
-<script src="g27-render.js"></script>
+<script>
+if (location.hash === '#recovery') {
+  trackerBackup.recovery();
+} else {
+  // Ordered classic scripts. Recovery must work even if a legacy record breaks startup.
+  for (const name of ['data','logic','settings','master','render']) {
+    const script = document.createElement('script');
+    script.async = false;
+    script.src = 'g27-' + name + '.js';
+    document.body.append(script);
+  }
+}
+</script>
 </body>
 </html>

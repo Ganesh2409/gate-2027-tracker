@@ -165,7 +165,7 @@ function renderDashboard(){
   ]);
   modeBanner.style.borderColor=color;
 
- const doNextCard=div('do-next-card',[(()=>{const det=document.createElement('details');det.open=false;const sum=document.createElement('summary');sum.className='next-summary';sum.innerHTML='Revision + Missed DPPs <span class="next-count">'+allActions.length+'</span>';det.appendChild(sum);if(!allActions.length){det.appendChild(div('next-empty',['No revisions due and no missed DPPs ✓']));}else allActions.forEach(a=>{const row=div('next-check-row');const cb=chk(false,()=>{completeNextAction(a);render();});const meta=div('next-check-meta');meta.textContent=a.type;const text=div('next-check-text');text.textContent=a.text;row.appendChild(cb);row.appendChild(meta);row.appendChild(text);det.appendChild(row);});return det;})()]);
+ const doNextCard=div('do-next-card',[(()=>{const det=document.createElement('details');det.open=false;const sum=document.createElement('summary');sum.className='next-summary';sum.append('Revision + Missed DPPs ',el('span','next-count',[allActions.length]));det.appendChild(sum);if(!allActions.length){det.appendChild(div('next-empty',['No revisions due and no missed DPPs ✓']));}else allActions.forEach(a=>{const row=div('next-check-row');const cb=chk(false,()=>{completeNextAction(a);render();});const meta=div('next-check-meta');meta.textContent=a.type;const text=div('next-check-text');text.textContent=a.text;row.appendChild(cb);row.appendChild(meta);row.appendChild(text);det.appendChild(row);});return det;})()]);
 
   const forgottenAlert=forgotten.length?div('alert-card warn',[
     (()=>{const t=div('alert-title warn-t');t.textContent='⚠ UNTOUCHED TOPICS';return t})(),
@@ -292,7 +292,7 @@ function renderCalendar(){
 }
 
 function renderHeatmap(){
-  const WEEKS=prefs.heat||26,MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const WEEKS=Math.min(104,Number(prefs.heat)||26),MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const today=new Date();today.setHours(0,0,0,0);
   const startDay=new Date(today);startDay.setDate(today.getDate()-(WEEKS*7-1));
 
@@ -343,7 +343,8 @@ function renderHeatmap(){
 function renderSessionHistory(){
   const WIN_LBL={lecture:'Lecture',dpp:'DPP',recall:'Recall',pyq:'PYQ'};
   const today=new Date();const entries=[];
-  for(let i=1;i<=(prefs.history||30);i++){
+  const historyDays=Math.min(365,Number(prefs.history)||30);
+  for(let i=1;i<=historyDays;i++){
     const d=new Date(today);d.setDate(today.getDate()-i);
     const k=dateKey(d);
     const mins=Math.floor((lg('g27_total_'+k)||0)/60);
@@ -368,7 +369,7 @@ function renderSessionHistory(){
   const det=document.createElement('details');
   const sum=document.createElement('summary');
   sum.className='next-summary';
-  sum.innerHTML='Session History — Last '+(prefs.history||30)+' Days <span class="next-count">'+entries.length+' days</span>';
+  sum.append('Session History — Last '+historyDays+' Days ',el('span','next-count',[entries.length+' days']));
   det.appendChild(sum);
   rows.forEach(r=>det.appendChild(r));
   return div('card',[det]);
@@ -570,9 +571,13 @@ function renderPhases(){
 
 // ── NOTES (Card System) ───────────────────────────────────────
 function renderNotes(){
-  const cards=lg('g27_note_cards')||[];
+  const cards=localStorage.getItem('g27_note_cards')===null?[]:lg('g27_note_cards');
+  const mistakes=localStorage.getItem('g27_mistakes')===null?[]:lg('g27_mistakes');
+  if([cards,mistakes].some(list=>!Array.isArray(list)||list.some(r=>!r||typeof r!=='object'||Array.isArray(r))))
+    return div('card',['Unrecognized notes or mistake list. Download the original records in Settings before recovery.']);
+  const noteText=v=>v==null?'':typeof v==='string'?v:JSON.stringify(v);
   const q=NOTE_SEARCH.toLowerCase().trim();
-  const visCards=q?cards.filter(c=>(c.title||'').toLowerCase().includes(q)||(c.content||'').toLowerCase().includes(q)):cards;
+  const visCards=q?cards.filter(c=>noteText(c.title).toLowerCase().includes(q)||noteText(c.content).toLowerCase().includes(q)):cards;
 
   const searchBar=(()=>{
     const row=div('search-row');
@@ -613,10 +618,10 @@ function renderNotes(){
     const del=document.createElement('button');del.className='note-card-del';del.textContent='×';
     del.onclick=()=>{const ex=lg('g27_note_cards')||[];ls('g27_note_cards',ex.filter(x=>x.id!==card.id));render();};
     const hdr=div('note-card-hdr',[
-      (()=>{const t=div('note-card-title');t.textContent=card.title;return t})(),
+      (()=>{const t=div('note-card-title');t.textContent=noteText(card.title);return t})(),
       div('note-card-meta',[(()=>{const d=div('note-card-date');d.textContent=fmtDate(card.date);return d})(),del]),
     ]);
-    const body=div('note-card-body');body.textContent=card.content;
+    const body=div('note-card-body');body.textContent=noteText(card.content);
     c.appendChild(hdr);if(card.content)c.appendChild(body);
     return c;
   }
@@ -661,7 +666,6 @@ function renderNotes(){
     makeZone('good','📌 Good to Remember','zone-good'),
   ]);
 
-  const mistakes=lg('g27_mistakes')||[];
 
   function mistakeField(label,example,value,setValue,required=false){
     const input=el('input','mistake-inp',[],{type:'text',placeholder:'e.g. '+example});
@@ -689,14 +693,14 @@ function renderNotes(){
         const ex=lg('g27_mistakes')||[];
         ls('g27_mistakes',ex.filter(x=>x.id!==m.id));render();
       });
-      del.setAttribute('aria-label','Remove mistake '+(m.mistake||''));
+      del.setAttribute('aria-label','Remove mistake '+noteText(m.mistake));
       return div('mistake-card',[
         del,
-        div('mistake-subject',[m.subject||'General']),
-        m.date&&div('mistake-date',[fmtDate(m.date)]),
-        div('mistake-text',[el('strong','',['Mistake — ']),m.mistake]),
-        m.reason&&div('mistake-meta',[el('strong','',['Cause — ']),m.reason]),
-        m.fix&&div('mistake-fix',[el('strong','',['Correction — ']),m.fix])
+        div('mistake-subject',[noteText(m.subject)||'General']),
+        m.date&&div('mistake-date',[fmtDate(noteText(m.date))]),
+        div('mistake-text',[el('strong','',['Mistake — ']),noteText(m.mistake)]),
+        m.reason&&div('mistake-meta',[el('strong','',['Cause — ']),noteText(m.reason)]),
+        m.fix&&div('mistake-fix',[el('strong','',['Correction — ']),noteText(m.fix)])
       ],{style:'overflow-wrap:anywhere'});
     })
   ]):null;
@@ -710,7 +714,10 @@ function renderRevision(){
   const manualData=lg('g27_rev_manual')||{};
   const notifOn=!!(lg('g27_notif_on'));
 
- let savedNotifs=lg('g27_notifs');if(!Array.isArray(savedNotifs)){savedNotifs=(lg('g27_notif_times')||['06:00','13:30','21:00']).map((t,i)=>({id:'n_'+Date.now()+'_'+i,time:t,title:i===0?'Morning Revision':'GATE Study Reminder'}));ls('g27_notifs',savedNotifs);}function saveNotifField(i,key,val){const arr=[...(lg('g27_notifs')||[])];if(arr[i]){arr[i][key]=val;ls('g27_notifs',arr);}}function buildTimeSelect(i,n){const t12=to12h(n.time||'09:00');const wrap=div('notif-time-12');const hour=document.createElement('select');hour.className='notif-time-sel';for(let h=1;h<=12;h++){const o=document.createElement('option');o.value=String(h);o.textContent=String(h).padStart(2,'0');if(String(h)===t12.hour)o.selected=true;hour.appendChild(o);}const minute=document.createElement('select');minute.className='notif-time-sel';for(let m=0;m<60;m+=5){const mm=String(m).padStart(2,'0');const o=document.createElement('option');o.value=mm;o.textContent=mm;if(mm===t12.minute)o.selected=true;minute.appendChild(o);}const ampm=document.createElement('select');ampm.className='notif-time-sel';['AM','PM'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;if(v===t12.ampm)o.selected=true;ampm.appendChild(o);});function update(){saveNotifField(i,'time',from12h(hour.value,minute.value,ampm.value));}hour.onchange=update;minute.onchange=update;ampm.onchange=update;wrap.appendChild(hour);wrap.appendChild(document.createTextNode(':'));wrap.appendChild(minute);wrap.appendChild(ampm);return wrap;}const notifCard=div('notif-card',[div('ct',['📣 Daily Notifications']),...savedNotifs.map((n,i)=>{const row=div('notif-compact-row');const title=document.createElement('input');title.type='text';title.className='notif-title-inp';title.placeholder='Notification title';title.value=n.title||'';title.oninput=e=>saveNotifField(i,'title',e.target.value);const rm=document.createElement('button');rm.className='notif-rm';rm.textContent='×';rm.title='Delete notification';rm.onclick=()=>{const arr=[...(lg('g27_notifs')||[])];arr.splice(i,1);ls('g27_notifs',arr);render();};row.appendChild(title);row.appendChild(buildTimeSelect(i,n));row.appendChild(rm);return row;}),(()=>{const b=document.createElement('button');b.className='btn btn-gh';b.style.cssText='font-size:12px;padding:7px 14px;margin-top:10px';b.textContent='+ Add Notification';b.onclick=()=>{const arr=[...(lg('g27_notifs')||[])];arr.push({id:'n_'+Date.now(),time:'09:00',title:'GATE Study Reminder'});ls('g27_notifs',arr);render();};return b})(),div('notif-footer',[(()=>{const tog=document.createElement('button');tog.className='tog '+(notifOn?'on':'off');const knob=div('tog-knob');tog.appendChild(knob);tog.onclick=()=>{const newState=!notifOn;ls('g27_notif_on',newState);ensureAudio();playKrishnaFlute();if(newState&&'Notification'in window&&Notification.permission==='default'){Notification.requestPermission().then(()=>{showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');render();});}else if(newState){showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');}render();};return tog})(),(()=>{const l=div('notif-lbl');l.textContent=notifOn?'Screen popup ON':'Tap to enable screen popups';return l})()])]);
+ let savedNotifs=lg('g27_notifs');
+ if(!Array.isArray(savedNotifs)&&localStorage.getItem('g27_notifs')!==null)
+  return div('card',['Unrecognized notification data. Download the original records in Settings before recovery.']);
+ if(!Array.isArray(savedNotifs)){savedNotifs=(lg('g27_notif_times')||['06:00','13:30','21:00']).map((t,i)=>({id:'n_'+Date.now()+'_'+i,time:t,title:i===0?'Morning Revision':'GATE Study Reminder'}));ls('g27_notifs',savedNotifs);}function saveNotifField(i,key,val){const arr=[...(lg('g27_notifs')||[])];if(arr[i]){arr[i][key]=val;ls('g27_notifs',arr);}}function buildTimeSelect(i,n){const t12=to12h(n.time||'09:00');const wrap=div('notif-time-12');const hour=document.createElement('select');hour.className='notif-time-sel';for(let h=1;h<=12;h++){const o=document.createElement('option');o.value=String(h);o.textContent=String(h).padStart(2,'0');if(String(h)===t12.hour)o.selected=true;hour.appendChild(o);}const minute=document.createElement('select');minute.className='notif-time-sel';for(let m=0;m<60;m+=5){const mm=String(m).padStart(2,'0');const o=document.createElement('option');o.value=mm;o.textContent=mm;if(mm===t12.minute)o.selected=true;minute.appendChild(o);}const ampm=document.createElement('select');ampm.className='notif-time-sel';['AM','PM'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;if(v===t12.ampm)o.selected=true;ampm.appendChild(o);});function update(){saveNotifField(i,'time',from12h(hour.value,minute.value,ampm.value));}hour.onchange=update;minute.onchange=update;ampm.onchange=update;wrap.appendChild(hour);wrap.appendChild(document.createTextNode(':'));wrap.appendChild(minute);wrap.appendChild(ampm);return wrap;}const notifCard=div('notif-card',[div('ct',['📣 Daily Notifications']),...savedNotifs.map((n,i)=>{const row=div('notif-compact-row');const title=document.createElement('input');title.type='text';title.className='notif-title-inp';title.placeholder='Notification title';title.value=n.title||'';title.oninput=e=>saveNotifField(i,'title',e.target.value);const rm=document.createElement('button');rm.className='notif-rm';rm.textContent='×';rm.title='Delete notification';rm.onclick=()=>{const arr=[...(lg('g27_notifs')||[])];arr.splice(i,1);ls('g27_notifs',arr);render();};row.appendChild(title);row.appendChild(buildTimeSelect(i,n));row.appendChild(rm);return row;}),(()=>{const b=document.createElement('button');b.className='btn btn-gh';b.style.cssText='font-size:12px;padding:7px 14px;margin-top:10px';b.textContent='+ Add Notification';b.onclick=()=>{const arr=[...(lg('g27_notifs')||[])];arr.push({id:'n_'+Date.now(),time:'09:00',title:'GATE Study Reminder'});ls('g27_notifs',arr);render();};return b})(),div('notif-footer',[(()=>{const tog=document.createElement('button');tog.className='tog '+(notifOn?'on':'off');const knob=div('tog-knob');tog.appendChild(knob);tog.onclick=()=>{const newState=!notifOn;ls('g27_notif_on',newState);ensureAudio();playKrishnaFlute();if(newState&&'Notification'in window&&Notification.permission==='default'){Notification.requestPermission().then(()=>{showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');render();});}else if(newState){showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');}render();};return tog})(),(()=>{const l=div('notif-lbl');l.textContent=notifOn?'Screen popup ON':'Tap to enable screen popups';return l})()])]);
 
   const subjCards=REV_SUBJECTS_LIST.map(subj=>{
     const entries=Object.entries(manualData).filter(([k])=>k.startsWith(subj.id+'::')).map(([k,v])=>({key:k,topic:k.split('::')[1],...v}));

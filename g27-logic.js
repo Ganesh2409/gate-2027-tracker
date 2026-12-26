@@ -187,7 +187,6 @@ function getFloatPos(){
 }
 function setFloatOpacity(op){
   const clamped=Math.max(20,Math.min(100,Number(op)||92));
-  ls(FT_OP_KEY,clamped);
   if(FT_EL)FT_EL.style.opacity=(clamped/100).toFixed(2);
   if(FT_OP_VAL)FT_OP_VAL.textContent=clamped+'%';
   if(FT_OP_RANGE&&String(FT_OP_RANGE.value)!==String(clamped))FT_OP_RANGE.value=String(clamped);
@@ -289,7 +288,10 @@ function ensureFloatTimer(){
 
   setFloatOpacity(lg(FT_OP_KEY)||92);
 
-  FT_OP_RANGE.addEventListener('input',e=>setFloatOpacity(e.target.value));
+  FT_OP_RANGE.addEventListener('input',e=>{
+    setFloatOpacity(e.target.value);
+    ls(FT_OP_KEY,Number(e.target.value));
+  });
 
   FT_BTN_PRIMARY.addEventListener('click',()=>timerRunning()?pauseStudy():resumeStudy());
   FT_BTN_SAVE.addEventListener('click',saveStudy);

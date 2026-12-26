@@ -167,6 +167,7 @@ const path=require('node:path');
   await Promise.all([p.waitForEvent('download'),click('Save current backup')]);
   await save('Restore snapshot');
   assert.deepEqual(await read(),before);
+  await save('Open tracker');
   await tab('Notes');
   assert.equal(await mistakes.count(),4);
   assert.equal(await p.locator('.note-card').count(),3);

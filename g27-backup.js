@@ -44,18 +44,9 @@ const trackerBackup = (() => {
     }
   }
 
-  function resource(row) {
-    if (!string(row.name) || !string(row.url)) return false;
-    try {
-      const u = new URL(row.url);
-      return ['https:','http:'].includes(u.protocol) && !u.username && !u.password;
-    } catch { return false; }
-  }
-
-
-  // Check known containers without normalizing fields or interpreting extension keys.
+  // Display hints only. A raw snapshot never depends on the current app schema.
   function validator(name) {
-    if (['resources_v1','resource_links_v1'].includes(name)) return v => records(v) && v.every(resource);
+    if (['resources_v1','resource_links_v1'].includes(name)) return records;
     if (['note_cards','mistakes'].includes(name)) {
       const fields = name === 'note_cards' ? ['title','content','category'] : ['subject','mistake','reason','fix'];
       return v => records(v) && v.every(row => fields.every(k => row[k] == null || string(row[k])));
@@ -91,17 +82,22 @@ const trackerBackup = (() => {
     for (const pair of data.entries) {
       if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(string) || !pair[0].startsWith('g27_'))
         throw Error('Invalid entry or unrelated storage key.');
-      const [key, raw] = pair;
+      const [key] = pair;
       if (seen.has(key)) throw Error('Duplicate key ' + key);
       seen.add(key);
-      const valid = validator(key.slice(4));
-      if (valid) {
-        let value;
-        try { value = JSON.parse(raw); } catch { throw Error('Invalid JSON in ' + key); }
-        if (!valid(value)) throw Error('Unexpected data in ' + key);
-      }
     }
     return data;
+  }
+
+  function displayWarnings(entries) {
+    const warnings = [];
+    for (const [key,raw] of entries) {
+      const valid = validator(key.slice(4));
+      if (!valid) continue;
+      try { if (valid(JSON.parse(raw))) continue; } catch {}
+      warnings.push(key);
+    }
+    return warnings;
   }
 
   function diff(before, after) {
@@ -163,7 +159,7 @@ const trackerBackup = (() => {
     card.id = 'tracker-backup';
     card.innerHTML = `
       <h3>Local backup &amp; restore</h3>
-      <p>Save this browser’s tracker records as a private, unencrypted JSON file. Only use files you trust. Close other tracker tabs and stop timers before restoring.</p>
+      <p>Save this browser’s tracker records as a private, unencrypted JSON file. A checksum detects damage but cannot prove who created a file. Only use files you trust. Close other tracker tabs and stop timers before restoring.</p>
       <button type="button">Download backup</button>
       <label>Preview restore <input type="file" accept=".json,application/json"></label>
       <p role="status"></p>
@@ -211,6 +207,9 @@ const trackerBackup = (() => {
         if (data.entries.some(([key,raw]) => ['g27_sta','g27_pst'].includes(key) && Number(raw)>0))
           status.textContent += ' This file contains a running timer. Elapsed time includes time since its saved start.';
         if (!groups.Added.length && !groups.Removed.length && !groups.Replaced.length) return;
+        status.textContent += ' After restore, recovery mode opens before the tracker reads these records.';
+        const warnings = displayWarnings(data.entries);
+        if (warnings.length) status.textContent += ' These keys will be preserved but may not display correctly: ' + warnings.join(', ');
         const backup = await encode(before);
         if (id !== generation) return;
         pending = {before, after:data.entries, backup};
@@ -232,10 +231,32 @@ const trackerBackup = (() => {
       if (!pending || restore.hidden || !confirm('Replace all GATE Tracker records in this browser and reload? Unsaved edits will be lost.')) return;
       try {
         replace(pending.before,pending.after);
+        // Keep the same file URL/storage area. Do not let startup write to the snapshot.
+        location.hash = 'recovery';
         location.reload();
       } catch (e) { reset(e.message); }
     };
     return card;
   }
-  return {panel};
+  function recovery() {
+    const root = document.getElementById('root');
+    root.className = 'main';
+    const heading = document.createElement('h2');
+    heading.textContent = 'Tracker recovery';
+    const info = document.createElement('p');
+    info.textContent = 'Tracker startup is paused. Download a copy here or restore your pre-restore file to undo. Opening the tracker resumes normal date and timer updates.';
+    const open = document.createElement('button');
+    open.textContent = 'Open tracker';
+    open.onclick = () => { location.hash = ''; location.reload(); };
+    root.append(heading,info,panel(),open);
+    try {
+      const warnings = displayWarnings(snapshot());
+      if (warnings.length) {
+        const warning = document.createElement('p');
+        warning.textContent = 'Unrecognized values may prevent normal use. Keep a copy before opening. Affected keys: ' + warnings.join(', ');
+        root.insertBefore(warning,open);
+      }
+    } catch (e) { info.textContent = e.message; }
+  }
+  return {panel,recovery};
 })();

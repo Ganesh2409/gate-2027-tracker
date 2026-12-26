@@ -107,9 +107,8 @@ async function run() {
     }
     for (const bad of ['{','null',JSON.stringify({...file,version:2}),JSON.stringify({...file,sha256:'wrong'}),
       signed([]),signed([['other','1']]),signed([file.entries[0],file.entries[0]]),signed([['g27_tab',1]]),
-      signed([['g27_topics','{']]),signed([['g27_note_cards','{}']]),signed([['g27_master_v1','{}']]),
-      signed([['g27_mistakes','[{"fix":{}}]']]),signed([['g27_note_cards','[{"title":12}]']]),
-      signed([['g27_resources_v1','[{"name":"bad","url":"javascript:void(0)"}]']])]) {
+      signed([null]),signed([['g27_topics']]),signed([[1,'{}']]),signed([['g27_x','1','2']]),
+      signed({g27_x:'1'}),JSON.stringify({...file,entries:file.entries.slice(1)})]) {
       await preview(JSON.stringify(file));
       assert.match(await preview(bad),/Cannot read|Unsupported|Checksum|incomplete|Invalid|Duplicate|Unexpected/);
       assert.ok(await js('[...document.querySelectorAll("#tracker-backup button")].slice(1).every(b=>b.hidden)'));
