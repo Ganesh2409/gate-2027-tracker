@@ -55,6 +55,7 @@ function phaseEditor(ph){
 }
 function renderSettings(){
  const form=el('form','master');
+ form.append(trackerBackup.panel());
  const section=(title,hint)=>{
   const grid=div('entry');
   form.append(div('card',[el('h3','',[title]),el('p','',[hint]),grid]));
@@ -128,51 +129,67 @@ function renderResources(){
   {name:'Curious Bytes aptitude',url:'https://curiousbytes.in/gate-aptitude',desc:'Aptitude lessons and practice',kind:'Practice',subject:'apt1'},
   ...RESOURCES.map(r=>({...r,kind:'Study'}))
  ];
- const root=div('card master library',[el('h3','',['Resources and saved questions']),el('p','',['Save specific questions in Retry, attach a subject and topic, then mark them reviewed after solving independently.'])]);
+ // Keep supplemental links separate so opening or editing them never migrates a saved library.
+ const extraKey='g27_resource_links_v1',extraSnapshot=localStorage.getItem(extraKey);
+ const defaults=[
+  {name:'ExamGOAL',url:'https://room.examgoal.com/',kind:'Study'},
+  {name:'The GATE Grind home',url:'https://thegategrind.online/',kind:'Study'}
+ ];
+ function canonical(url){
+  try{return new URL(url).href}catch{return url}
+ }
+ const extras=lg(extraKey)||defaults.filter(r=>!items.some(v=>canonical(v.url)===canonical(r.url)));
+ const rows=[...items,...extras];
+ const root=div('card master library',[el('h3','',['Resources and saved questions'])]);
  const f=el('form','entry');
  const title=settingInput(f,'Title','text','');
  const url=settingInput(f,'Link','url','',true,{placeholder:'https://…'});
- const desc=settingInput(f,'Note or formula','text','',false);
- const topic=settingInput(f,'Topic','text','',false);
  function dropdown(parent,label,options){
   const x=el('select','',options.map(([value,text])=>el('option','',[text],{value})));
   parent.append(el('label','',[label,x]));return x
  }
  const categories=['Study','PYQs','Practice','Retry','Reviewed','Notes'].map(t=>[t,t]);
- const courses=REV_SUBJECTS_LIST.map(s=>[s.id,s.name]);
- const kind=dropdown(f,'List',categories),subject=dropdown(f,'Subject',[['','General'],...courses]);
- const save=el('button','primary',['Add resource'],{type:'submit'});
- let editing=-1;
- function reset(){editing=-1;f.reset();save.textContent='Add resource'}
- const cancel=btn('','Clear',reset);cancel.type='button';
- f.append(save,cancel);
+ const save=el('button','primary',['Add Resource'],{type:'submit'});
+ let editing=null;
+ const cancel=btn('','Cancel',()=>{
+  editing=null;f.reset();save.textContent='Add Resource';cancel.remove()
+ });
+ cancel.type='button';
+ f.append(save);
  const filters=div('entry'),search=settingInput(filters,'Search','search','',false);
  const filter=dropdown(filters,'List',[['','All lists'],...categories]);
- const course=dropdown(filters,'Subject',[['','All subjects'],...courses]);
  const list=div('');root.append(f,filters,list);
- function commit(next){
-  if(localStorage.getItem(key)!==snapshot)return alert('Resources changed in another tab. Reload first.');
-  if(persistLocal(key,next))render()
+ function commit(original,replacement){
+  if(localStorage.getItem(key)!==snapshot||localStorage.getItem(extraKey)!==extraSnapshot)return alert('Resources changed in another tab. Reload first.');
+  const supplemental=extras.includes(original);
+  const next=(supplemental?extras:items).slice();
+  if(!original)next.push(replacement);
+  else if(replacement)next[next.indexOf(original)]=replacement;
+  else next.splice(next.indexOf(original),1);
+  // Remember suppressed defaults when a matching user link is edited or removed.
+  if(!supplemental&&extraSnapshot===null&&extras.length<defaults.length&&!persistLocal(extraKey,extras))return;
+  if(persistLocal(supplemental?extraKey:key,next))render()
  }
  f.onsubmit=e=>{
   e.preventDefault();
   const u=new URL(url.value);
   if(!['https:','http:'].includes(u.protocol)||u.username||u.password||!title.value.trim())return alert('Use a title and an HTTP or HTTPS link without credentials.');
-  const row={name:title.value.trim(),url:u.href,desc:desc.value.trim(),topic:topic.value.trim(),subject:subject.value,kind:kind.value};
-  if(items.some((r,i)=>i!==editing&&new URL(r.url).href===row.url&&(r.topic||'')===row.topic&&(r.subject||'')===row.subject))return alert('Already saved. Edit the existing link.');
-  const next=items.slice();next[editing<0?next.length:editing]=row;commit(next)
+  const unchanged=editing&&canonical(editing.url)===u.href;
+  if(!unchanged&&rows.some(r=>canonical(r.url)===u.href))return alert('Already saved. Edit the existing link.');
+  commit(editing,{...(editing||{kind:'Study'}),name:title.value.trim(),url:unchanged?editing.url:u.href})
  };
  function draw(){
   list.replaceChildren();
-  items.forEach((r,i)=>{
-   const tags=[r.kind,r.subject&&calSubjectName(r.subject),r.topic].filter(Boolean).join(' · ');
-   if(filter.value&&filter.value!==r.kind||course.value&&r.subject!==course.value||!(tags+' '+r.name+' '+r.desc).toLowerCase().includes(search.value.trim().toLowerCase()))return;
+  rows.forEach(r=>{
+   const tags=r.kind||'';
+   if(filter.value&&filter.value!==tags||![tags,r.name,r.url,r.desc,r.topic,r.subject&&calSubjectName(r.subject)].join(' ').toLowerCase().includes(search.value.trim().toLowerCase()))return;
    const link=el('a','',[r.name],{href:r.url,target:'_blank',rel:'noopener noreferrer'});
-   const row=div('libraryRow',[div('',[link,el('small','',[tags]),el('p','',[r.desc])])]);
-   if(r.kind==='Retry'||r.kind==='Reviewed')row.append(btn('',r.kind==='Retry'?'Reviewed':'Retry',()=>commit(items.map((v,j)=>j===i?{...v,kind:r.kind==='Retry'?'Reviewed':'Retry'}:v))));
+   const row=div('libraryRow',[div('',[link,el('small','',[tags]),el('p','',[r.desc||''])])]);
+   const action=r.kind==='Retry'?'Reviewed':'Retry';
+   row.append(btn('',action,()=>commit(r,{...r,kind:action})));
    row.append(btn('','Edit',()=>{
-    editing=i;title.value=r.name;url.value=r.url;desc.value=r.desc||'';topic.value=r.topic||'';kind.value=r.kind;subject.value=r.subject||'';save.textContent='Save changes';title.focus()
-   }),btn('','Remove',()=>{if(confirm('Remove '+r.name+' from your library?'))commit(items.filter((_,j)=>j!==i))}));
+    editing=r;title.value=r.name;url.value=r.url;save.textContent='Save changes';f.append(cancel);title.focus()
+   }),btn('','Remove',()=>{if(confirm('Remove '+r.name+' from your library?'))commit(r)}));
    list.append(row)
   });
   if(!list.children.length)list.append(el('p','',['No matching resources.']))

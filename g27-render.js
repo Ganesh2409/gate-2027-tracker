@@ -654,7 +654,7 @@ function renderNotes(){
   if(unsorted.length===0){const em=div('note-zone-empty');em.textContent='Saved notes will appear here';unsortedZone.appendChild(em);}
   else unsorted.forEach(c=>unsortedZone.appendChild(makeNoteCard(c)));
 
-  const newCard=div('card',[searchBar,unsortedZone]);
+  const newCard=div('card',[unsortedZone]);
   const libCard=div('card',[
     div('ct',['Notes Library'+(q?' — '+visCards.length+' result(s)':' — drag cards to sort')]),
     makeZone('important','⭐ Very Important','zone-imp'),
@@ -663,34 +663,45 @@ function renderNotes(){
 
   const mistakes=lg('g27_mistakes')||[];
 
+  function mistakeField(label,example,value,setValue,required=false){
+    const input=el('input','mistake-inp',[],{type:'text',placeholder:'e.g. '+example});
+    input.value=value;
+    input.required=required;
+    input.oninput=()=>setValue(input.value);
+    return el('label','',[el('strong','mistake-meta',[label]),input]);
+  }
   const mlForm=div('card',[
-    div('ct',['📕 Mistake Log — Add Entry']),
+    div('ct',['Mistake Log — Add entry']),
     div('mistake-form',[
-      (()=>{const i=document.createElement('input');i.type='text';i.className='mistake-inp';i.placeholder='Subject (e.g. DBMS, OS)';i.value=ML_SUBJ;i.oninput=e=>{ML_SUBJ=e.target.value};return i})(),
-      (()=>{const i=document.createElement('input');i.type='text';i.className='mistake-inp';i.placeholder='What was the mistake?';i.value=ML_MISTAKE;i.oninput=e=>{ML_MISTAKE=e.target.value};return i})(),
-      (()=>{const i=document.createElement('input');i.type='text';i.className='mistake-inp';i.placeholder='Why did it happen?';i.value=ML_REASON;i.oninput=e=>{ML_REASON=e.target.value};return i})(),
-      (()=>{const i=document.createElement('input');i.type='text';i.className='mistake-inp';i.placeholder='How to fix / remember correctly?';i.value=ML_FIX;i.oninput=e=>{ML_FIX=e.target.value};return i})(),
+      mistakeField('Subject','Operating Systems',ML_SUBJ,v=>ML_SUBJ=v),
+      mistakeField('Mistake (required)','I used FIFO for an LRU question.',ML_MISTAKE,v=>ML_MISTAKE=v,true),
+      mistakeField('Cause','I tracked arrival time instead of last use.',ML_REASON,v=>ML_REASON=v),
+      mistakeField('Correction','Update the last use on every page hit.',ML_FIX,v=>ML_FIX=v),
       (()=>{const b=document.createElement('button');b.className='note-save-btn';b.textContent='💾 Log Mistake';b.style.background='var(--dan)';
       b.onclick=()=>{if(!ML_MISTAKE.trim())return;const ex=lg('g27_mistakes')||[];ex.unshift({id:'ml_'+Date.now(),date:todayKey(),subject:ML_SUBJ.trim(),mistake:ML_MISTAKE.trim(),reason:ML_REASON.trim(),fix:ML_FIX.trim()});ls('g27_mistakes',ex);ML_SUBJ='';ML_MISTAKE='';ML_REASON='';ML_FIX='';render();};return b})(),
     ]),
   ]);
 
   const mlListCard=mistakes.length?div('card',[
-    div('ct',['Mistake Log — '+mistakes.length+' entries']),
+    div('ct',['Mistake Log — '+mistakes.length+(mistakes.length===1?' entry':' entries')]),
     ...mistakes.map(m=>{
-      const c=div('mistake-card');
-      const del=document.createElement('button');del.className='mistake-del';del.textContent='×';del.onclick=()=>{const ex=lg('g27_mistakes')||[];ls('g27_mistakes',ex.filter(x=>x.id!==m.id));render();};
-      const top=div('');top.appendChild(del);
-      const subj=div('mistake-subject');subj.textContent=m.subject||'General';
-      const date=div('mistake-date');date.textContent=fmtDate(m.date);
-      const mist=div('mistake-text');mist.textContent=m.mistake;
-      const meta=div('mistake-meta');if(m.reason)meta.textContent='Reason: '+m.reason;
-      const fix=m.fix?div('mistake-fix','Fix: '+m.fix):null;
-      c.appendChild(top);c.appendChild(subj);c.appendChild(date);c.appendChild(mist);if(m.reason)c.appendChild(meta);if(fix)c.appendChild(fix);return c;
+      const del=btn('mistake-del','×',()=>{
+        const ex=lg('g27_mistakes')||[];
+        ls('g27_mistakes',ex.filter(x=>x.id!==m.id));render();
+      });
+      del.setAttribute('aria-label','Remove mistake '+(m.mistake||''));
+      return div('mistake-card',[
+        del,
+        div('mistake-subject',[m.subject||'General']),
+        m.date&&div('mistake-date',[fmtDate(m.date)]),
+        div('mistake-text',[el('strong','',['Mistake — ']),m.mistake]),
+        m.reason&&div('mistake-meta',[el('strong','',['Cause — ']),m.reason]),
+        m.fix&&div('mistake-fix',[el('strong','',['Correction — ']),m.fix])
+      ],{style:'overflow-wrap:anywhere'});
     })
   ]):null;
 
-  return div('',[writeCard,newCard,libCard,mlForm,mlListCard].filter(Boolean));
+  return div('',[searchBar,writeCard,newCard,libCard,mlForm,mlListCard].filter(Boolean));
 }
 
 // ── REVISION TAB ───────────────────────────────────────────────

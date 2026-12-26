@@ -276,7 +276,12 @@ function masterPanel(compact){
    const list=range(a,b);
    return focusIds.map(id=>[name(id),list.filter(x=>x.id===id).length]).filter(x=>x[1]).map(x=>x.join(' × ')).join(', ')||'—'
   }
-  add(heading('Reporting date'),pick,note('Lecture targets cover the selected priority subjects. Consistency counts scheduled days with positive study activity in Daily. Missing logs are unverified. PYQ accuracy covers logged attempts across subjects.'));
+  add(heading('Reporting date'),pick,el('p','',[
+   el('strong','',['Lectures']),' · Priority subjects only',el('br'),
+   el('strong','',['Consistency']),' · Scheduled days with study activity logged in Daily',el('br'),
+   el('strong','',['PYQ accuracy']),' · Correct answers ÷ logged attempts across all subjects',el('br'),
+   el('em','',['Unlogged scheduled days count against consistency.'])
+  ]));
   function report(title,a,b){
    const logs=db.Daily.filter(r=>r.date>=a&&r.date<=b),plan=range(a,b).length;
    const actual=logs.filter(r=>focusIds.includes(r.subject)&&r.lectures!=null);
