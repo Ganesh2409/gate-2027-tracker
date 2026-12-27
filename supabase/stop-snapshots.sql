@@ -1,4 +1,4 @@
--- Run once on an already installed tracker. Preserves function grants and stored data.
+-- Stop future snapshots while retaining existing records, grants and history.
 begin;
 create or replace function public.g27_exchange(p_since bigint, p_expected bigint, p_changes jsonb)
 returns jsonb language plpgsql security definer set search_path = '' as $$
@@ -26,11 +26,6 @@ begin
         or json_typeof((pair->>0)::json) <> 'string'
         or json_typeof((pair->>1)::json) <> 'string') then
       raise exception 'Invalid tracker entry';
-    end if;
-    if head > 0 then
-      insert into tracker_private.history(revision,records)
-        select head,jsonb_agg(jsonb_build_array(name,payload,version)) from tracker_private.records;
-      delete from tracker_private.history where revision <= head - 5;
     end if;
     head := head + 1;
     insert into tracker_private.records as r(key_id,name,payload,version)

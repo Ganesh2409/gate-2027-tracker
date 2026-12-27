@@ -109,7 +109,7 @@ function renderSettings(){
  const heat=num(timing,'Heatmap weeks',prefs.heat||26,104);
  const idle=num(timing,'Untouched alert (days)',prefs.idle||10);
  const drills=num(timing,'Drill suggestions',prefs.drills||5,50);
- const db=lg(masterKey)||{subjects:{},Daily:[]};
+ const db=readMaster()||{subjects:{},Daily:[]};
  const subjects=masterSubjects(db);
  const list=div('card',[el('h3','',['Subjects and roadmap order']),el('p','',['Give each priority subject a unique order. Leave blank to exclude. Set totals under Master Tracker → Lectures.'])]);
  form.append(list);

@@ -8,7 +8,7 @@ const trackerBackup = (() => {
   const maps = 'topics dpps gaps subject_phase subj_last_touch studied revs rev_manual float_timer_pos'.split(' ');
   const lists = 'calendar_events pyq_scores notifs'.split(' ');
 
-  function snapshot() {
+  function snapshot(localOnly=false) {
     const entries = [], seen = new Set();
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
@@ -18,6 +18,7 @@ const trackerBackup = (() => {
       seen.add(key);
       entries.push([key, raw]);
     }
+    if(!localOnly)noteStore.append(entries);
     return entries.sort(([a],[b]) => a < b ? -1 : a > b ? 1 : 0);
   }
 
@@ -115,14 +116,14 @@ const trackerBackup = (() => {
     return groups;
   }
 
-  function matches(entries) {
-    const values = new Map(snapshot());
+  function matches(entries,localOnly=false) {
+    const values = new Map(snapshot(localOnly));
     return entries.length === values.size && entries.every(([key,raw]) => values.get(key) === raw);
   }
 
-  function replace(before, after, first=[]) {
+  function replace(before, after, first=[],localOnly=false) {
     const changes = diff(before, after);
-    if (!matches(before)) throw Error('Storage changed since preview. Select the file again.');
+    if (!matches(before,localOnly)) throw Error('Storage changed since preview. Select the file again.');
     const next = new Map(after), old = new Map(before), written = [];
     // Free space first. Undo in reverse order if a write or verification fails.
     const updates = [...changes.Replaced, ...changes.Added];
@@ -138,7 +139,7 @@ const trackerBackup = (() => {
         written.push(key);
         if (localStorage.getItem(key) !== (next.get(key) ?? null)) throw Error();
       }
-      if (!matches(after)) throw Error();
+      if (!matches(after,localOnly)) throw Error();
     } catch {
       try {
         for (const key of written.reverse()) {
@@ -146,7 +147,7 @@ const trackerBackup = (() => {
           if (old.has(key)) localStorage.setItem(key,old.get(key));
           else localStorage.removeItem(key);
         }
-        if (!matches(before)) throw Error();
+        if (!matches(before,localOnly)) throw Error();
       } catch { throw Error('Rollback incomplete. Check other tabs and recover from the pre-restore file.'); }
       throw Error('Restore failed. Original storage verified. Check available space.');
     }
@@ -241,11 +242,11 @@ const trackerBackup = (() => {
           if(pending!==plan)throw Error('Preview changed. Select the file again.');
           // Disable enrollment before replacing records, including in recovery mode.
           localStorage.removeItem('gate-sync-active');
-          replace(plan.before,plan.after);
+          return noteStore.replace(plan.before,plan.after);
         };
         if(navigator.locks&&localStorage.getItem('gate-sync-active'))
           await navigator.locks.request('gate-tracker-sync',apply);
-        else apply();
+        else await apply();
         // Keep the same file URL/storage area. Do not let startup write to the snapshot.
         location.hash = 'recovery';
         location.reload();
@@ -273,5 +274,5 @@ const trackerBackup = (() => {
       }
     } catch (e) { info.textContent = e.message; }
   }
-  return {panel,recovery,snapshot,encode,archive,download,replace};
+  return {panel,recovery,snapshot,encode,archive,download,replace,replaceLocal:(a,b)=>replace(a,b,[],true)};
 })();

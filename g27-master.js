@@ -42,8 +42,16 @@ const reviewTasks={
  R2:'Solve a timed subject set and review every error.',
  R3:'Reattempt unresolved questions and review formulas.'
 };
+// First entries may create only one section. Keep defaults virtual.
+function readMaster(){
+ const stored=lg(masterKey);
+ if(!stored)return null;
+ const db={subjects:{},Daily:[],Mocks:[],Errors:[],...stored};
+ if(!db.subjects||!Array.isArray(db.Daily)||db.Daily.some(r=>!r||typeof r.date!=='string'))return null;
+ return db;
+}
 function subjectReviews(){
- const db=lg(masterKey);
+ const db=readMaster();
  if(!db)return [];
  const out=[];
  for(const s of masterSubjects(db)){
@@ -72,7 +80,7 @@ function reviewPanel(compact){
    box.append(el('p','',[el('strong','',[label]),' — '+task]))
   }
   box.append(btn('primary','Schedule subject reviews',()=>openSubjectReview('cd')));
-  const db=lg(masterKey);
+  const db=readMaster();
   if(db)for(const s of masterSubjects(db)){
    if(s.r3)continue;
    if(s.due3&&s.due3>=examSessions[examPaper()].slice(0,10)||s.finished&&!s.due3||s.due3&&s.due3<=todayKey()&&!s.r2){
@@ -129,10 +137,11 @@ function masterSubjects(db,allocation=buildAllocation(db)){
   const row={total:courseTotals[id],opening:originalFocus.includes(id)?0:null,...db.subjects[id]};
   const logs=db.Daily.filter(r=>r.subject===id).sort((a,b)=>a.date.localeCompare(b.date));
   const count=sumField(logs,'lectures'),done=row.opening==null?null:row.opening+count;
-  const pending=row.total==null||done==null?null:row.total-done;
+  const overTotal=row.total!=null&&(done??count)>row.total;
+  const pending=row.total==null||done==null||overTotal?null:row.total-done;
   const target=row.target||allocation.filter(x=>x.id===id).at(-1)?.date;
   const finished=row.finished||(pending===0&&count?logs.filter(x=>x.lectures).at(-1)?.date:null);
-  return {...row,id,name:id==='dsa'?'Data Structures':name,done,pending,target,finished,count}
+  return {...row,id,name:id==='dsa'?'Data Structures':name,done,pending,target,finished,count,overTotal}
  }).sort((a,b)=>(a.total??(a.id==='cp'?12:Infinity))-(b.total??(b.id==='cp'?12:Infinity)));
 }
 function masterPanel(compact){
@@ -168,8 +177,8 @@ function masterPanel(compact){
  note(fmtDate(planStart)+' to '+fmtDate(planEnd)+' · '+weekdays.map(i=>weekNames[i]).join(', ')));
  if(planEnd>=examSessions[examPaper()].slice(0,10))add(note('This plan extends to or beyond the selected CS session on '+fmtDate(examSessions[examPaper()].slice(0,10))+'. Adjust dates in Settings.','warn'));
  const summary=list=>table(['Subject','Total','Done','Left','Progress','Target','Status'],list.map(s=>[
-  s.name,s.total??(s.id==='cp'?'12+':null),s.done??(s.count?s.count+'+':null),s.pending,percent(s.done,s.total),s.target,
-  s.pending===0?'Complete':s.done==null?'Check baseline':s.target<today||allocation.filter(x=>x.id===s.id&&x.date<today).length>sumField(db.Daily.filter(r=>r.subject===s.id&&r.date>=planStart),'lectures')?'Behind':s.done?'In progress':'Not started'
+  s.name,s.total??(s.id==='cp'?'12+':null),s.done??(s.count?s.count+'+':null),s.pending,s.overTotal?null:percent(s.done,s.total),s.target,
+  s.overTotal?'Check lecture counts':s.pending===0?'Complete':s.done==null?'Check baseline':s.target<today||allocation.filter(x=>x.id===s.id&&x.date<today).length>sumField(db.Daily.filter(r=>r.subject===s.id&&r.date>=planStart),'lectures')?'Behind':s.done?'In progress':'Not started'
  ]));
  if(compact){
   add(summary(subjects.filter(s=>focusIds.includes(s.id))),btn('primary','Open master tracker',()=>open('Lectures')));
@@ -221,7 +230,9 @@ function masterPanel(compact){
     if(view==='Daily'){
      if(r.attempt==null&&r.lectures==null&&r.hours==null&&!r.revision&&!r.notes&&!r.hit&&!r.remarks)return alert('Enter at least one activity or remark.');
      if(s.retry!=null&&s.prior!=null&&s.retry>s.prior+sumField(other.filter(a=>a.subject===s.id),'attempt')+(r.attempt||0))return alert('Update the reattempt count first.');
-     if(s.finished&&s.total!=null&&s.total!==(s.opening??0)+sumField(other.filter(a=>a.subject===s.id),'lectures')+(r.lectures||0))return alert('Check the recorded subject completion date in Revision first.');
+     const completed=(s.opening??0)+sumField(other.filter(a=>a.subject===s.id),'lectures')+(r.lectures||0);
+     if(s.total!=null&&completed>s.total)return alert('Completed lectures exceed the subject total.');
+     if(db.subjects[s.id]?.finished&&s.total!=null&&s.total!==completed)return alert('Check the recorded subject completion date in Revision first.');
      if(r.correct!=null&&(r.attempt==null||r.correct>r.attempt))return alert('Check PYQ counts.');
      if(s.available!=null&&(s.prior||0)+sumField(other.filter(a=>a.subject===s.id),'attempt')+(r.attempt||0)>s.available)return alert('PYQs exceed available questions.');
     }
@@ -239,7 +250,7 @@ function masterPanel(compact){
      if(r.right!=null&&(r.prior==null||r.right>r.prior)||r.available!=null&&n>r.available||r.prior!=null&&r.retry>n)return alert('Check PYQ totals.');
     }
     if(view==='Revision'&&r.due3>=examSessions[examPaper()].slice(0,10)&&r.due3!==s.due3)return alert('Choose a final review before your exam.');
-    if(view==='Revision'&&(r.finished&&s.pending>0||r.r1&&(!r.finished||r.r1<r.finished)||r.r2&&(!r.r1||r.r2<r.r1)||r.r3&&(!r.r2||r.r3<r.r2)))return alert('Check lecture progress and revision order.');
+    if(view==='Revision'&&(r.finished&&(s.overTotal||s.pending>0)||r.r1&&(!r.finished||r.r1<r.finished)||r.r2&&(!r.r1||r.r2<r.r1)||r.r3&&(!r.r2||r.r3<r.r2)))return alert('Check lecture progress and revision order.');
     delete r.subject;db.subjects[s.id]={...db.subjects[s.id],...r}
    }
    const updated=rows?{...stored,[view]:rows}:{...stored,subjects:db.subjects};

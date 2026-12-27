@@ -22,11 +22,11 @@ const freeReset={g27_free_paused:false,g27_acc:0,g27_sta:null};
 const pomDefaults=seconds=>({g27_pom_paused:false,g27_ptot:seconds,g27_pst:null});
 function timerCommit(build,first=[]){
   try{
-    const before=trackerBackup.snapshot(),next=new Map(before);
+    const before=trackerBackup.snapshot(true),next=new Map(before);
     const read=(key,fallback)=>next.has(key)?JSON.parse(next.get(key)):fallback;
     const patch=build(read);
     for(const [key,value] of Object.entries(patch))next.set(key,JSON.stringify(value));
-    trackerBackup.replace(before,[...next],first);
+    trackerBackup.replace(before,[...next],first,true);
     for(const key of Object.keys(patch))gateCloud.changed(key);
     return true;
   }catch(e){
@@ -449,7 +449,7 @@ function updateSubjTouch(subjId){const lt=lg('g27_subj_last_touch')||{};lt[subjI
 function dailyActivity(k){
  return (lg('g27_master_v1')?.Daily||[]).filter(r=>r.date===k&&(r.hours||r.lectures||r.attempt||r.revision==='Yes'||r.notes==='Yes'))
 }
-function hasStudyOn(k){if(dailyActivity(k).length||lg('g27_calendar_logs')?.[k]?.length)return true;const std=lg('g27_studied')||{};if(std[k])return true;if((lg('g27_total_'+k)||0)>0)return true;const td=lg('g27_tile_done_'+k)||{};if(Object.values(td).some(Boolean))return true;const win=lg('g27_win_'+k)||{};if(Object.values(win).some(Boolean))return true;const cards=lg('g27_note_cards')||[];if(Array.isArray(cards)&&cards.some(c=>c.date===k))return true;const mistakes=lg('g27_mistakes')||[];if(Array.isArray(mistakes)&&mistakes.some(m=>m.date===k))return true;return false;}
+function hasStudyOn(k){if(dailyActivity(k).length||lg('g27_calendar_logs')?.[k]?.length)return true;const std=lg('g27_studied')||{};if(std[k])return true;if((lg('g27_total_'+k)||0)>0)return true;const td=lg('g27_tile_done_'+k)||{};if(Object.values(td).some(Boolean))return true;const win=lg('g27_win_'+k)||{};if(Object.values(win).some(Boolean))return true;const cards=lg('g27_note_cards')||[];if(noteStore.studied(k))return true;if(Array.isArray(cards)&&cards.some(c=>c.date===k))return true;const mistakes=lg('g27_mistakes')||[];if(Array.isArray(mistakes)&&mistakes.some(m=>m.date===k))return true;return false;}
 function markStudiedToday(){const std=lg('g27_studied')||{};std[todayKey()]=true;ls('g27_studied',std);}
 function resetTodayData(){
  if(!confirm('Clear the current day timer, tasks and study flags? This cannot be undone.'))return;

@@ -1,0 +1,16 @@
+{
+  "private": true,
+  "scripts": {
+    "build": "esbuild index.js --bundle --format=iife --global-name=richNotes --minify --outfile=../g27-editor.js"
+  },
+  "dependencies": {
+    "@tiptap/core": "3.35.3",
+    "@tiptap/extension-highlight": "3.35.3",
+    "@tiptap/extension-list": "3.35.3",
+    "@tiptap/extension-text-align": "3.35.3",
+    "@tiptap/extension-text-style": "3.35.3",
+    "@tiptap/starter-kit": "3.35.3",
+    "dompurify": "3.5.2",
+    "esbuild": "0.25.12"
+  }
+}

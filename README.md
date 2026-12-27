@@ -1,10 +1,16 @@
 ﻿# GATE 2027 tracker
 
-Open gate2027.html in your usual browser. Keep the files together. The app stores personal records and settings in localStorage. Opening a clone from another path or profile may show an empty dashboard. Git stores code only and does not back up study data.
+Open gate2027.html in your usual browser. Keep the files together. The app stores notes in IndexedDB and other records in localStorage. Opening a clone from another path or profile may show an empty dashboard. Git stores code only and does not back up study data.
 
 ## Optional private cloud sync
 
 The tracker stays local until the owner signs in and approves sync on that device. [Supabase setup](supabase/SETUP.md) covers the single-owner migration, device approval, automatic sync and synthetic PostgreSQL test.
+
+## Notes
+
+The first save, drag or delete moves existing note cards to individual IndexedDB records. Refresh all devices first. Existing plain text stays readable. Formatted content uses Tiptap JSON. Search derives text in memory. A deletion leaves a small null marker for offline devices. Initial comparisons and manual backups include every note. Routine edits sync by individual note.
+
+The browser loads g27-editor.js locally. Rebuild from editor/index.js using npm ci and npm run build in editor/. Run node rich-smoke.cjs from the tracker directory with playwright-core and Chrome available.
 
 ## Planning
 

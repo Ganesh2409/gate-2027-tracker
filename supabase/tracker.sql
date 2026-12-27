@@ -19,7 +19,7 @@ create table tracker_private.records (
   payload text not null,
   version bigint not null
 );
--- Five complete previous revisions. Insert and prune in the same transaction as CAS.
+-- Compatibility with earlier installs. New writes create no history.
 create table tracker_private.history (
   revision bigint primary key,
   archived_at timestamptz not null default now(),
@@ -88,11 +88,6 @@ begin
         or json_typeof((pair->>0)::json) <> 'string'
         or json_typeof((pair->>1)::json) <> 'string') then
       raise exception 'Invalid tracker entry';
-    end if;
-    if head > 0 then
-      insert into tracker_private.history(revision,records)
-        select head,jsonb_agg(jsonb_build_array(name,payload,version)) from tracker_private.records;
-      delete from tracker_private.history where revision <= head - 5;
     end if;
     head := head + 1;
     insert into tracker_private.records as r(key_id,name,payload,version)

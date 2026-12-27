@@ -6,3 +6,5 @@
 .env*
 node_modules/
 !/vercel.json
+!/editor/package.json
+!/editor/package-lock.json

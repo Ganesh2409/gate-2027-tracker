@@ -61,7 +61,7 @@ async function run() {
     await send('Network.enable');
     await send('Network.setBlockedURLs',{urls:['https://*','http://*']});
     await send('Page.navigate',{url:pathToFileURL(path.join(__dirname,'gate2027.html')).href});
-    await until(() => js('typeof render === "function" && document.readyState === "complete"'));
+    await until(() => js('typeof render === "function" && noteStore.loaded && document.readyState === "complete"'));
     await js("TAB='settings'; ls('g27_tab',TAB); render();");
     await js('document.body.append(trackerBackup.panel())');
     const read = () => js('({...localStorage})');

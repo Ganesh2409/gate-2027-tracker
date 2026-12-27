@@ -25,7 +25,7 @@ function renderNav(){
 
 function renderTabs(){
   const tabs=[['dashboard','Dashboard'],['master','Master tracker'],['today','Today'],['revision','📅 Revision'],['calendar','🗓 Calendar'],['phases','Phases'],['notes','Notes'],['gaps','Archived gaps'],['resources','Resources'],['settings','Settings']];
-  return div('tabs',tabs.map(([id,label])=>el('button','tab'+(TAB===id?' on':''),[label],{onClick:()=>{TAB=id;ls('g27_tab',id);render()}})));
+  return div('tabs',tabs.map(([id,label])=>el('button','tab'+(TAB===id?' on':''),[label],{onClick:()=>{if(TAB==='notes'&&id!==TAB&&noteDirty()&&!confirm('Leave Notes? The unsaved draft stays here until reload.'))return;TAB=id;ls('g27_tab',id);render()}})));
 }
 
 // ── TIMER ─────────────────────────────────────────────────────
@@ -572,28 +572,58 @@ const importance=new Map([['unsorted','Normal'],['good','📌 Good to Remember']
 const noteFilters={subject:'',category:'',topic:''};
 const collapsedSubjects=new Set();
 const emptyNote=()=>({subject:'general',category:'unsorted',topics:'',editing:null});
-let noteDraft=emptyNote();
+let noteDraft=emptyNote(),noteSaving=false;
+function noteDirty(){
+  if(noteDraft.editing)return !!noteDraft.dirty;
+  return !!(NOTE_TITLE||NOTE_CONTENT||noteDraft.topics||noteDraft.dirty);
+}
+window.addEventListener('beforeunload',event=>{
+  if(noteDirty()||noteSaving){event.preventDefault();event.returnValue=''}
+});
 
+let editorLoading=false,editorFailed=false;
 function renderNotes(){
-  const key='g27_note_cards';
-  const raw=localStorage.getItem(key);
-  const cards=raw===null?[]:lg(key);
+  if(!window.richNotes){
+    if(editorFailed)return div('card',['Editor unavailable. ',btn('','Retry',()=>{editorFailed=false;render()})]);
+    if(!editorLoading){
+      editorLoading=true;
+      const script=document.createElement('script');
+      script.src='g27-editor.js';
+      script.onload=script.onerror=()=>{
+        editorLoading=false;editorFailed=!window.richNotes;
+        if(TAB==='notes')render();
+      };
+      document.head.append(script);
+    }
+    return div('card',['Loading editor…']);
+  }
+  if(!noteStore.loaded)return div('card',['Notes storage unavailable. Check browser permissions and reload.']);
+  let source;
+  try{source=noteStore.read()}catch{return div('card',['Could not read this note collection.'])}
+  const {cards}=source;
+  const raw=source.raw;
   const mistakes=localStorage.getItem('g27_mistakes')===null?[]:lg('g27_mistakes');
   if([cards,mistakes].some(list=>!Array.isArray(list)||list.some(r=>!r||typeof r!=='object'||Array.isArray(r))))
     return div('card',['Could not read saved notes or mistakes. Your data is unchanged.']);
   const noteText=v=>v==null?'':typeof v==='string'?v:JSON.stringify(v);
-  const q=NOTE_SEARCH.toLowerCase().trim();
+  let q=NOTE_SEARCH.toLowerCase().trim();
   const subjectOf=c=>noteSubjects.has(c.subject)?c.subject:'general';
   const categoryOf=c=>importance.has(c.category)?c.category:'unsorted';
   const topicsOf=c=>Array.isArray(c.topicTags)?c.topicTags.filter(t=>typeof t==='string'):[];
   const topics=new Map();
   for(const card of cards)for(const t of topicsOf(card))topics.set(t.toLowerCase(),t);
   if(!topics.has(noteFilters.topic))noteFilters.topic='';
-  const visCards=cards.filter(c=>
+  const indexes=new Map(cards.map((card,i)=>[card,i]));
+  const searchText=new Map();
+  function matches(c){
+    if(!searchText.has(c))searchText.set(c,[noteText(c.title),richNotes.text(c.content),...topicsOf(c)].map(t=>t.toLowerCase()));
+    return searchText.get(c).some(t=>t.includes(q));
+  }
+  const filtered=()=>cards.filter(c=>
     (!noteFilters.subject||subjectOf(c)===noteFilters.subject)&&
     (!noteFilters.category||categoryOf(c)===noteFilters.category)&&
     (!noteFilters.topic||topicsOf(c).some(t=>t.toLowerCase()===noteFilters.topic))&&
-    (!q||[noteText(c.title),noteText(c.content),...topicsOf(c)].some(t=>t.toLowerCase().includes(q)))
+    (!q||matches(c))
   );
 
   function dropdown(label,options,model,field,all){
@@ -603,24 +633,22 @@ function renderNotes(){
     select.value=model[field];
     select.onchange=()=>{
       model[field]=select.value;
-      if(all)render();
+      if(all)render();else noteDraft.dirty=true;
     };
     return el('label','',[label,select]);
   }
 
-  function persist(next,expected=raw){
-    if(localStorage.getItem(key)!==expected){
-      alert('Notes changed elsewhere. Copy any edits and reload before saving.');
-      return false;
-    }
-    try{saveRaw(key,JSON.stringify(next));return true}
-    catch{alert('Could not save notes. Check browser storage.');return false}
+  async function persist(next,expected=source){
+    try{await noteStore.save(expected,next);return true}
+    catch(error){alert(error.message||'Could not save notes. Check browser storage.');return false}
   }
   function clearDraft(){
-    NOTE_TITLE='';NOTE_CONTENT='';noteDraft=emptyNote();
+    richNotes.clear();NOTE_TITLE='';NOTE_CONTENT='';noteDraft=emptyNote();
   }
-  function saveNote(){
-    if(!NOTE_TITLE.trim()&&!NOTE_CONTENT.trim())return;
+  async function saveNote(){
+    if(noteSaving)return;
+    if(!NOTE_TITLE.trim()&&!richNotes.text(NOTE_CONTENT).trim()&&!NOTE_CONTENT?.content?.some(n=>n.type==='horizontalRule'))return;
+    try{richNotes.validate(NOTE_CONTENT)}catch{return alert('Unsupported formatting. Check links and styles before saving.')}
     const {editing,subject,category}=noteDraft;
     const unique=new Map();
     for(const tag of noteDraft.topics.split(',').map(t=>t.trim()).filter(Boolean)){
@@ -628,10 +656,15 @@ function renderNotes(){
     }
     const next=cards.slice();
     const original=editing?cards[editing.index]:{id:'nc_'+crypto.randomUUID(),date:todayKey()};
-    const note={...original,title:NOTE_TITLE.trim()||'Untitled',content:NOTE_CONTENT.trim(),subject,category,topicTags:[...unique.values()]};
+    const note={...original,title:NOTE_TITLE.trim()||'Untitled',content:NOTE_CONTENT,subject,category,topicTags:[...unique.values()]};
     if(editing)next[editing.index]=note;
     else next.unshift(note);
-    if(!persist(next,editing?editing.raw:raw))return;
+    noteSaving=true;
+    writeCard.inert=true;
+    const saved=await persist(next,editing?editing.source:source);
+    writeCard.inert=false;
+    noteSaving=false;
+    if(!saved)return;
     if(!editing)markStudiedToday();
     collapsedSubjects.delete(subject);
     NOTE_SEARCH='';
@@ -639,7 +672,7 @@ function renderNotes(){
     clearDraft();render();
   }
   const tagInput=el('input','',[],{placeholder:'Pointers, Recursion',value:noteDraft.topics});
-  tagInput.oninput=()=>noteDraft.topics=tagInput.value;
+  tagInput.oninput=()=>{noteDraft.topics=tagInput.value;noteDraft.dirty=true};
   const searchBar=(()=>{
     const row=div('search-row');
     const inp=document.createElement('input');
@@ -647,56 +680,56 @@ function renderNotes(){
     inp.placeholder='Search titles, content or topics…';inp.value=NOTE_SEARCH;
     inp.oninput=e=>{
       NOTE_SEARCH=e.target.value;
-      const cur=e.target.selectionStart;
-      render();
-      const el2=document.getElementById('g27-note-search');
-      if(el2){el2.focus();el2.setSelectionRange(cur,cur);}
+      q=NOTE_SEARCH.toLowerCase().trim();
+      refreshLibrary();
     };
-    row.appendChild(inp);
-    if(q){
-      const clr=document.createElement('button');clr.className='search-clr';clr.textContent='× Clear';
-      clr.onclick=()=>{NOTE_SEARCH='';render();};
-      const cnt=document.createElement('span');cnt.className='search-count';
-      cnt.textContent=visCards.length+'/'+cards.length+' notes';
-      row.appendChild(clr);row.appendChild(cnt);
-    }
+    const clear=btn('search-clr','× Clear',()=>{
+      NOTE_SEARCH=q=inp.value='';
+      refreshLibrary();
+      inp.focus();
+    });
+    row.append(inp,clear,el('span','search-count'));
     return row;
   })();
 
   const writeCard=div('card',[
     div('ct',[noteDraft.editing?'Edit Note':'Write a Note']),
-    (()=>{const i=document.createElement('input');i.type='text';i.className='note-title-inp';i.placeholder='Note title (e.g. DBMS — BCNF rules)';i.value=NOTE_TITLE;i.oninput=e=>NOTE_TITLE=e.target.value;return i})(),
-    (()=>{const ta=document.createElement('textarea');ta.className='note-ta';ta.placeholder='Write your note here... key formulas, concepts, PYQ patterns, anything important.';ta.value=NOTE_CONTENT;ta.oninput=e=>NOTE_CONTENT=e.target.value;return ta})(),
+    (()=>{const i=document.createElement('input');i.type='text';i.className='note-title-inp';i.placeholder='Note title (e.g. DBMS — BCNF rules)';i.value=NOTE_TITLE;i.oninput=e=>{NOTE_TITLE=e.target.value;noteDraft.dirty=true};return i})(),
+    richNotes.mount(NOTE_CONTENT,doc=>{NOTE_CONTENT=doc;noteDraft.dirty=true},saveNote),
     div('note-fields',[
       dropdown('Subject',noteSubjects,noteDraft,'subject'),
       dropdown('Importance',importance,noteDraft,'category'),
       el('label','',['Topics (comma-separated)',tagInput])
     ]),
     btn('note-save-btn',noteDraft.editing?'Save changes':'Save Note',saveNote),
-    noteDraft.editing&&btn('note-edit','Cancel',()=>{clearDraft();render()})
+    noteDraft.editing&&btn('note-edit','Cancel',()=>{if(!noteDirty()||confirm('Discard unsaved changes?')){clearDraft();render()}})
   ]);
 
+  writeCard.inert=noteSaving;
+  richNotes.setSave(saveNote);
   function makeNoteCard(card){
-    const index=cards.indexOf(card);
+    const index=indexes.get(card);
     const node=div('note-card');
     node.draggable=true;
     node.dataset.id=card.id;
     node.ondragstart=e=>{
-      NOTE_DRAG_SRC={index,raw};
+      NOTE_DRAG_SRC={index,source};
       e.dataTransfer.setData('text/plain',noteText(card.title));
       e.dataTransfer.effectAllowed='move';
     };
     node.ondragend=()=>{NOTE_DRAG_SRC=null};
     const edit=btn('note-edit','Edit',()=>{
-      if((noteDraft.editing||NOTE_TITLE||NOTE_CONTENT||noteDraft.topics)&&!confirm('Discard current draft?'))return;
-      NOTE_TITLE=noteText(card.title);NOTE_CONTENT=noteText(card.content);
-      noteDraft={editing:{index,raw},subject:subjectOf(card),category:categoryOf(card),topics:topicsOf(card).join(', ')};
+      if(noteSaving||noteDirty()&&!confirm('Discard current draft?'))return;
+      try{richNotes.validate(card.content)}catch{return alert('Unsupported document. Original preserved.')}
+      richNotes.clear();
+      NOTE_TITLE=noteText(card.title);NOTE_CONTENT=card.content?.type==='doc'?card.content:noteText(card.content);
+      noteDraft={editing:{index,source},subject:subjectOf(card),category:categoryOf(card),topics:topicsOf(card).join(', ')};
       render();
       document.querySelector('.note-title-inp').focus();
     });
-    const del=btn('note-card-del','×',()=>{
+    const del=btn('note-card-del','×',async()=>{
       if(!confirm('Delete this note?'))return;
-      if(persist(cards.filter((_,i)=>i!==index)))render();
+      if(await persist(cards.filter((_,i)=>i!==index)))render();
     });
     del.setAttribute('aria-label','Delete note');
     const level=categoryOf(card);
@@ -704,7 +737,11 @@ function renderNotes(){
       div('note-card-title',[noteText(card.title)]),
       div('note-card-meta',[div('note-card-date',[card.date?fmtDate(card.date):'']),edit,del])
     ]),div('note-tags',[el('span',level,[importance.get(level)]),...topicsOf(card).map(t=>el('span','',[t]))]));
-    if(card.content)node.append(div('note-card-body',[noteText(card.content)]));
+    if(card.content){
+      const body=div('note-card-body');
+      richNotes.display(body,card.content);
+      node.append(body);
+    }
     return node;
   }
   const filters=div('note-fields',[
@@ -717,32 +754,52 @@ function renderNotes(){
     const target=div('note-zone',[label]);
     target.ondragover=e=>{e.preventDefault();target.classList.add('drop-active')};
     target.ondragleave=()=>target.classList.remove('drop-active');
-    target.ondrop=e=>{
+    target.ondrop=async e=>{
       e.preventDefault();
       target.classList.remove('drop-active');
       if(!NOTE_DRAG_SRC)return;
-      const {index,raw:before}=NOTE_DRAG_SRC;
+      const {index,source:before}=NOTE_DRAG_SRC;
       NOTE_DRAG_SRC=null;
       const next=cards.slice();
       next[index]={...next[index],category};
-      if(persist(next,before))render();
+      if(await persist(next,before))render();
     };
     targets.append(target);
   }
-  const libCard=div('card',[div('ct',['Notes Library · '+visCards.length]),filters]);
-  if(visCards.length)libCard.append(targets);
-  else libCard.append(div('note-zone-empty',[cards.length?'No matching notes':'No notes yet']));
-  for(const [id,name] of noteSubjects){
-    const group=visCards.filter(c=>subjectOf(c)===id);
-    if(!group.length)continue;
-    const section=el('details','note-group',[el('summary','',[name+' · '+group.length]),...group.map(makeNoteCard)]);
-    section.open=!collapsedSubjects.has(id)||!!q||!!noteFilters.subject;
-    section.ontoggle=()=>{
-      if(!section.isConnected||q||noteFilters.subject)return;
-      if(section.open)collapsedSubjects.delete(id);else collapsedSubjects.add(id);
-    };
-    libCard.append(section);
+  const libCard=div('card');
+  function refreshLibrary(){
+    const visCards=filtered();
+    const count=searchBar.querySelector('.search-count');
+    count.hidden=searchBar.querySelector('.search-clr').hidden=!q;
+    count.textContent=q?visCards.length+'/'+cards.length+' notes':'';
+    libCard.replaceChildren(div('ct',['Notes Library · '+visCards.length]),filters);
+    if(visCards.length)libCard.append(targets);
+    else libCard.append(div('note-zone-empty',[cards.length?'No matching notes':'No notes yet']));
+    for(const [id,name] of noteSubjects){
+      const group=visCards.filter(c=>subjectOf(c)===id);
+      if(!group.length)continue;
+      const section=el('details','note-group',[el('summary','',[name+' · '+group.length])]);
+      let shown=0;
+      function showMore(){
+        const batch=group.slice(shown,shown+30);
+        shown+=batch.length;
+        section.append(...batch.map(makeNoteCard));
+        if(shown<group.length){
+          const more=btn('note-edit','Show more',()=>{more.remove();showMore()});
+          section.append(more);
+        }
+      }
+      section.open=!collapsedSubjects.has(id)||!!q||!!noteFilters.subject;
+      if(section.open)showMore();
+      section.ontoggle=()=>{
+        if(section.open&&!shown)showMore();
+        if(!section.isConnected||q||noteFilters.subject)return;
+        if(section.open)collapsedSubjects.delete(id);else collapsedSubjects.add(id);
+      };
+      libCard.append(section);
+    }
   }
+  refreshLibrary();
 
   function mistakeField(label,example,value,setValue,required=false){
     const input=el('input','mistake-inp',[],{type:'text',placeholder:'e.g. '+example});
@@ -759,7 +816,9 @@ function renderNotes(){
       mistakeField('Cause','I tracked arrival time instead of last use.',ML_REASON,v=>ML_REASON=v),
       mistakeField('Correction','Update the last use on every page hit.',ML_FIX,v=>ML_FIX=v),
       (()=>{const b=document.createElement('button');b.className='note-save-btn';b.textContent='💾 Log Mistake';b.style.background='var(--dan)';
-      b.onclick=()=>{if(!ML_MISTAKE.trim())return;const ex=lg('g27_mistakes')||[];ex.unshift({id:'ml_'+Date.now(),date:todayKey(),subject:ML_SUBJ.trim(),mistake:ML_MISTAKE.trim(),reason:ML_REASON.trim(),fix:ML_FIX.trim()});ls('g27_mistakes',ex);ML_SUBJ='';ML_MISTAKE='';ML_REASON='';ML_FIX='';render();};return b})(),
+      b.onclick=()=>{if(!ML_MISTAKE.trim())return;const ex=lg('g27_mistakes')||[];ex.unshift({id:'ml_'+Date.now(),date:todayKey(),subject:ML_SUBJ.trim(),mistake:ML_MISTAKE.trim(),reason:ML_REASON.trim(),fix:ML_FIX.trim()});try{saveRaw('g27_mistakes',JSON.stringify(ex))}
+      catch{return alert('Mistake not saved. Check storage and retry.')}
+      ML_SUBJ='';ML_MISTAKE='';ML_REASON='';ML_FIX='';render();};return b})(),
     ]),
   ]);
 
@@ -965,7 +1024,10 @@ window.addEventListener('pageshow',refreshClocks);
 window.addEventListener('focus',refreshClocks);
 setInterval(()=>{if(!timerWindow&&timerRunning())updateTimerDisplay();},1000);
 setInterval(()=>{if(ensureDailyRollover()&&!isDataEntryActive())render();},30000);
-setupNotifications();
-coreLogicSelfCheck();
-render();
-gateCloud.start();
+noteStore.ready.then(()=>{
+  setupNotifications();
+  coreLogicSelfCheck();
+  render();
+  if(noteStore.loaded)gateCloud.start();
+});
+window.addEventListener('gate-notes-updated',()=>{if(TAB==='notes'&&!noteDirty())render()});

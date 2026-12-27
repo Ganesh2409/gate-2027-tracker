@@ -175,13 +175,38 @@ async function scenarios(browser){
  // Drive a normal app mutation, not only the storage helper.
  await a.locator('.tabs button').filter({hasText:'Notes'}).click();
  await a.locator('.note-title-inp').fill('Across devices');
+ await a.locator('.ProseMirror').fill('Durable formatting');
+ await a.keyboard.press('Control+a');
+ await a.keyboard.press('Control+b');
+ await a.getByLabel('Highlight Green',{exact:true}).click();
  await a.locator('.note-save-btn').first().click();
+ await a.locator('.note-card-body strong mark,.note-card-body mark strong').waitFor();
  await a.locator('.tabs button').filter({hasText:'Settings'}).click();
  await a.evaluate(()=>ls('g27_topics',{x:true}));
  await wait(a,'Synced');
  await sync(b);
  assert.deepEqual(await b.evaluate(()=>lg('g27_topics')),{x:true});
- assert.equal(await b.evaluate(()=>lg('g27_note_cards')[0].title),'Across devices');
+ assert.equal(await b.evaluate(()=>noteStore.read().cards[0].title),'Across devices');
+ const beforeEdit=all();
+ const rich=await a.evaluate(()=>noteStore.read().cards[0].content);
+ assert.deepEqual(await b.evaluate(()=>noteStore.read().cards[0].content),rich);
+ assert.equal(beforeEdit.records.filter(([k])=>JSON.parse(k).startsWith('g27_card_v2_')).length,2);
+ await a.locator('.tabs button').filter({hasText:'Notes'}).click();
+ await a.locator('.note-card .note-edit').first().click();
+ await a.locator('.note-title-inp').fill('Edited once');
+ await a.locator('.note-save-btn').first().click();
+ await a.getByText('Save Note',{exact:true}).waitFor();
+ await a.locator('.tabs button').filter({hasText:'Settings'}).click();
+ await wait(a,'Synced');
+ const delta=rpc({p_since:beforeEdit.revision,p_expected:null,p_changes:[]});
+ assert.equal(delta.records.length,1);
+ assert.deepEqual(JSON.parse(JSON.parse(delta.records[0][1])).note.content,rich);
+ await btn(b,'Disconnect').click();await wait(b,'Disconnected');
+ await sign(b);await approve(b,'cloud');await wait(b,'Verified revision');
+ await b.reload();await wait(b,'Synced');
+ assert.equal(await b.evaluate(()=>noteStore.read().cards[0].title),'Edited once');
+ assert.deepEqual(await b.evaluate(()=>noteStore.read().cards[0].content),rich);
+ console.log('PASS single-note SQL delta and rich document after second-device sign-in and reload');
  await b.context().setOffline(true);
  await b.evaluate(()=>ls('g27_dpps',{offline:1}));
  await wait(b,'Pending');
@@ -244,41 +269,9 @@ async function scenarios(browser){
  await a.evaluate(()=>ls('g27_tab','settings'));await a.reload();await wait(a,'Synced');
  assert.equal(await a.getByLabel('Header and footer').inputValue(),'Remote title');
  console.log('PASS stale settings after incoming sync, re-render, phase editor, second tab and reload');
- // If history cannot be persisted, the incoming change must not touch local progress.
- const localCopies=()=>b.evaluate(owner=>new Promise((resolve,reject)=>{
-  const open=indexedDB.open('gate-sync-abcdefghijklmnopqrst');
-  open.onerror=()=>reject(open.error);
-  open.onsuccess=()=>{
-   const db=open.result;
-   const tx=db.transaction('state','readonly');
-   const read=tx.objectStore('state').get('undo:abcdefghijklmnopqrst:'+owner);
-   tx.oncomplete=()=>{db.close();resolve(read.result)};
-   tx.onerror=()=>{db.close();reject(tx.error)};
-  };
- }),owner);
- assert.deepEqual(await b.locator('#gate-cloud button:visible').allTextContents(),
-  ['Compare versions','Sync now','Disconnect','Refresh']);
- assert.match(await b.locator('#db-usage').innerText(),/82\.0%.*90\.0 MB left/s);
- const prior=await localCopies();
- const beforeQuota=await b.evaluate(()=>trackerBackup.snapshot());
- await a.evaluate(()=>ls('g27_history_quota',true));await sync(a);
- await b.evaluate(()=>{
-  const put=IDBObjectStore.prototype.put;
-  IDBObjectStore.prototype.put=function(value,key){
-   if(typeof key==='string'&&key.startsWith('undo:')){
-    IDBObjectStore.prototype.put=put;
-    this.transaction.abort();
-    throw new DOMException('History quota exhausted','QuotaExceededError');
-   }
-   return put.call(this,value,key);
-  };
- });
- await sync(b);await wait(b,'Error');
- assert.deepEqual(await b.evaluate(()=>trackerBackup.snapshot()),beforeQuota);
- assert.deepEqual(await localCopies(),prior);
- await sync(b);await wait(b,'Synced');
- assert.equal(await b.evaluate(()=>lg('g27_history_quota')),true);
- console.log('PASS failed history storage preserved previous snapshot and local values, retry succeeded');
+ assert.equal(await b.locator('.usage-ring').innerText(),'82.0%');
+ assert.equal(await b.locator('#db-usage button').innerText(),'410.0 / 500 MB');
+ assert.deepEqual(history(),[]);
  // Trigger two incoming writes, fail the second, and check reverse rollback.
  await a.evaluate(()=>{ls('g27_test_x',1);ls('g27_test_y',2)});
  await sync(a);
@@ -290,35 +283,8 @@ async function scenarios(browser){
  assert.equal(await b.evaluate(()=>localStorage.getItem('g27_test_x')),null);
  await b.reload();await wait(b,'Synced');
  assert.equal(await b.evaluate(()=>lg('g27_test_y')),2);
- const earlier=JSON.parse((await localCopies())[0]);
- assert.equal(new Map(earlier.entries).has('g27_test_x'),false);
- // Retain full snapshots through rotation and restore the oldest retained revision.
- const retained=[];
- for(let i=0;i<7;i++){
-  retained.unshift({rev:all().revision,values:cloud()});
-  await a.evaluate(i=>ls('g27_history_fixture',i),i);
-  await sync(a);await sync(b);
- }
- assert.deepEqual(history().map(x=>x.revision),retained.slice(0,5).map(x=>x.rev));
- assert.equal(history(retained[5].rev),null);
- const wanted=retained[4];
- assert.equal((await localCopies()).length,5);
- const snapshot=history(wanted.rev);
- const entries=snapshot.records.map(([k,v])=>[JSON.parse(k),JSON.parse(v)]);
- const historicBytes=Buffer.from(await b.evaluate(entries=>trackerBackup.archive(entries),entries));
- assert.deepEqual(new Map(JSON.parse(historicBytes).entries),wanted.values);
- assert.equal(wanted.values.get('g27_odd'),'\u0000\ud800opaque');
- console.log('PASS five revision retention and exact raw history');
- await b.evaluate(()=>document.body.append(trackerBackup.panel()));
- await b.locator('#tracker-backup input').setInputFiles({name:'history.json',mimeType:'application/json',buffer:historicBytes});
- const [safety]=await Promise.all([b.waitForEvent('download'),b.getByText('Save current backup',{exact:true}).click()]);
- assert.equal(new Map(JSON.parse(fs.readFileSync(await safety.path(),'utf8')).entries).get('g27_test_y'),'2');
- b.once('dialog',d=>d.accept());
- await Promise.all([b.waitForEvent('load'),b.getByText('Restore snapshot',{exact:true}).click()]);
- assert.equal(await b.evaluate(()=>localStorage.getItem('gate-sync-active')),null);
- assert.deepEqual(new Map(await b.evaluate(()=>trackerBackup.snapshot())),wanted.values);
- assert.equal(cloud().get('g27_test_y'),'2');
- console.log('PASS multi-tab single commit, failed incoming write rollback, automatic undo and restore pause');
+ assert.deepEqual(history(),[]);
+ console.log('PASS failed incoming write rollback and no cloud snapshots');
  await a.evaluate(()=>{
   const write=Storage.prototype.setItem;
   Storage.prototype.setItem=function(k,v){if(k==='g27_quota')throw Error('quota');return write.call(this,k,v)};

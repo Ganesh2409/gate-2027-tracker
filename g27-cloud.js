@@ -91,18 +91,6 @@ const gateCloud = (() => {
     return {revision,values};
   }
 
-  // Keep the previous single-copy format readable. Writes run under the sync lock.
-  async function copies(key){
-    const old=await store('undo:'+key);
-    return typeof old==='string'?[old]:old||[];
-  }
-  async function protect(key,json){
-    const old=await copies(key);
-    if(old.length&&JSON.stringify(JSON.parse(old[0]).entries)===JSON.stringify(JSON.parse(json).entries))return;
-    // One atomic IDB replacement. A quota abort leaves the previous list intact.
-    await store('undo:'+key,[json,...old.slice(0,4)]);
-  }
-
   // This device's navigation, running clocks, notification delivery and window position
   // are archived on first upload, then kept independent of other devices.
   const deviceKey=k=>/^g27_(tab|last_active_day|float_timer_pos|float_timer_opacity|timer_mode|sta|pst|acc|ptot|pom_paused|free_paused|nk_.*)$/.test(k);
@@ -133,9 +121,10 @@ const gateCloud = (() => {
     const circle=div('usage-ring',[percent===null?'—':percent.toFixed(1)+'%']);
     circle.style.setProperty('--used',Math.min(100,percent||0)+'%');
     circle.style.setProperty('--tone',percent>=90?'#e44946':percent>=80?'#ee8921':percent>=60?'#d4ad12':'#239966');
-    const detail=percent===null?'':(usage.bytes/1e6).toFixed(1)+' / 500 MB · '+(Math.max(0,freeBytes-usage.bytes)/1e6).toFixed(1)+' MB left';
-    const status=readingUsage?'Checking…':usageError?(usage?'Refresh failed · last estimate':'Usage unavailable'):'';
-    box.append(circle,div('usage-caption',[el('strong','',['Database · estimate']),div('',[detail]),div('',[status]),refresh]));
+    refresh.textContent=percent===null?(readingUsage?'Checking…':'Retry'):(usage.bytes/1e6).toFixed(1)+' / 500 MB';
+    refresh.title=usageError?'Refresh failed. Retry':'Estimated PostgreSQL usage. Click to refresh';
+    refresh.setAttribute('aria-label','Refresh database usage');
+    box.append(circle,refresh);
   }
   async function loadUsage(force=false){
     if(!memory||readingUsage||(!force&&usage&&Date.now()-usage.at<300000))return;
@@ -209,6 +198,32 @@ const gateCloud = (() => {
     }
   }
 
+  // Keep only fingerprints in the sync baseline. The latest values live in the
+  // device stores. An unchanged remote key needs no second copy for comparison.
+  // Compare exact raw strings, including changes made by other tabs.
+  let scanCache=new Map();
+  async function fingerprints(entries,localScan=false){
+    const next=localScan?new Map():null;
+    const result=new Map();
+    const encoder=new TextEncoder();
+    for(const [key,value] of entries){
+      const hit=localScan&&scanCache.get(key);
+      if(hit&&hit.value===value){
+        result.set(key,hit.hash);
+        next.set(key,hit);
+        continue;
+      }
+      const bytes=encoder.encode(JSON.stringify(value));
+      const digest=await crypto.subtle.digest('SHA-256',bytes);
+      result.set(key,Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join(''));
+      if(next)next.set(key,{value,hash:result.get(key)});
+    }
+    if(next)scanCache=next;
+    return result;
+  }
+  async function baseline(revision,entries){
+    return {revision,hashes:await fingerprints(entries)};
+  }
   // Local values plus a durable last-verified base form a coalescing offline queue.
   // Re-read after a lost response. Never blindly replay an unacknowledged write.
   async function sync(){
@@ -219,40 +234,46 @@ const gateCloud = (() => {
     const key=id(s),base=await store(key);
     if(!enrolled(s)||!base){status('Pending','Compare and approve this device first.');return;}
     const delta=await exchange(s,base.revision);
-    const now=local(),cloud=new Map([...base.values,...delta.values]);
+    const now=local();
+    const oldHashes=base.hashes||await fingerprints(base.values);
+    const changedHashes=await fingerprints(delta.values);
+    const cloud=new Map([...oldHashes,...changedHashes]);
+    const current=await fingerprints(now,true);
+    const intent=base.pendingHashes||await fingerprints(base.intent||[]);
     // If a lost acknowledgement matches the server, use that value as the
     // ancestor so a subsequent offline edit is not mistaken for a remote edit.
-    for(const [k,v] of base.intent||[])if(cloud.get(k)===v)base.values.set(k,v);
+    for(const [k,v] of intent)if(cloud.get(k)===v)oldHashes.set(k,v);
     const target=new Map(now),writes=[];
     for(const [k,remote] of cloud){
       if(deviceKey(k))continue;
-      const old=base.values.get(k),here=now.get(k);
+      const old=oldHashes.get(k),here=current.get(k);
       if(here===remote)continue;
-      if(here===old)target.set(k,remote);
-      else if(remote===old&&now.has(k))writes.push([k,here]);
+      if(here===old&&delta.values.has(k))target.set(k,delta.values.get(k));
+      else if(remote===old&&now.has(k))writes.push([k,now.get(k)]);
       else {status('Conflict','Review local and cloud versions of '+k+'. Neither was replaced.');return;}
     }
     for(const [k,v] of now)if(!cloud.has(k)&&!deviceKey(k))writes.push([k,v]);
     let revision=delta.revision;
     if(writes.length){
-      await store(key,{...base,intent:writes});
+      await store(key,{revision:base.revision,hashes:oldHashes,pendingHashes:await fingerprints(writes)});
       assertCurrent(now);
       if(!enrolled(s))return;
       const ack=await exchange(s,revision,writes);
       revision=ack.revision;
-      for(const [k,v] of ack.values)cloud.set(k,v);
+      for(const [k,v] of await fingerprints(ack.values))cloud.set(k,v);
     }
     const incoming=!same(now,target);
     if(incoming){
-      await protect(key,await trackerBackup.encode([...now]));
+
       assertCurrent(now);
       if(!enrolled(s))return;
-      trackerBackup.replace([...now],[...target]);
+      await noteStore.replace([...now],[...target]);
       showPreferenceChange();
       arrival=true;
     }
     if(!enrolled(s))return;
-    if(revision!==base.revision||base.intent)await store(key,{revision,values:cloud});
+    if(revision!==base.revision||base.intent||base.pendingHashes||!base.hashes)
+      await store(key,{revision,hashes:cloud});
     if(!same(local(),target))status('Pending','More edits are waiting.');
     else status('Synced','Revision '+revision+'.'+(arrival?
       ' Cloud updates saved locally. Reload to refresh open forms.':''));
@@ -287,10 +308,6 @@ const gateCloud = (() => {
     }
     if(!confirm('Close other tracker tabs before enabling sync. Approval can upload all local tracker records, including legacy data. Cloud changes can update this device. Continue?'))return;
     assertCurrent(here);
-    if(!same(here,target)){
-      await protect(id(s),plan.safety);
-      assertCurrent(here);
-    }
     const writes=changes(remote.values,proposed);
     if(writes.length)await exchange(s,remote.revision,writes);
     const verified=await exchange(s);
@@ -300,8 +317,8 @@ const gateCloud = (() => {
     // A deliberate re-import supersedes the old baseline, even if the final
     // IndexedDB write fails. Never let the old baseline resume automatically.
     localStorage.removeItem(active);
-    if(!same(here,target)){trackerBackup.replace([...here],[...target]);showPreferenceChange();}
-    await store(id(s),verified);
+    if(!same(here,target)){await noteStore.replace([...here],[...target]);showPreferenceChange();}
+    await store(id(s),await baseline(verified.revision,verified.values));
     arrival=!same(here,target);
     localStorage.setItem(active,id(s));
     preview=null;
@@ -362,6 +379,7 @@ const gateCloud = (() => {
   }
 
   async function disconnect(){
+    scanCache.clear();
     const s=memory;
     localStorage.removeItem(active);
     preview=null;memory=null;
@@ -419,6 +437,7 @@ const gateCloud = (() => {
   }
   function start(){
     if(!configured)return;
+    window.addEventListener('gate-notes-updated',()=>changed('g27_note_cards'));
     const wake=()=>{if(!document.hidden&&!preview&&state!=='Conflict')run(sync);};
     document.addEventListener('visibilitychange',wake);
     window.addEventListener('online',wake);
