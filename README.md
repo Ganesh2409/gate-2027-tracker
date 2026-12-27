@@ -2,6 +2,10 @@
 
 Open gate2027.html in your usual browser. Keep the files together. The app stores personal records and settings in localStorage. Opening a clone from another path or profile may show an empty dashboard. Git stores code only and does not back up study data.
 
+## Optional private cloud sync
+
+The tracker stays local until the owner signs in and approves sync on that device. [Supabase setup](supabase/SETUP.md) covers the single-owner migration, device approval, automatic sync and synthetic PostgreSQL test.
+
 ## Planning
 
 - In Phases, expand Edit dates & title on a card. Past dates with unfinished topics show overdue. Complete every topic to mark a phase done.
@@ -9,9 +13,9 @@ Open gate2027.html in your usual browser. Keep the files together. The app store
 - In Master tracker → Lectures enter exact totals and confirmed opening counts, excluding Daily entries. Blank targets use the calculated priority deadline. A manual deadline overrides the displayed date. Weekly targets use the common plan window and priority order.
 - In Resources, save a title and web link. Existing subject, topic and note metadata stays with each entry. Use Retry and Reviewed to track specific practice questions. No external account data is imported.
 
-## Local backup and restore
+## Emergency recovery
 
-In Settings, select **Download backup**. Keep the JSON private and outside the repository. It is unencrypted and includes all saved `g27_` keys for this browser and origin, including historical dates, running timers and unknown keys. Unsaved form edits are excluded. Export each device separately before any migration.
+Append `#recovery` to the tracker URL and reload in the same browser profile to open the emergency panel. Select **Download backup** to keep a private copy outside Git. The unencrypted JSON includes saved `g27_` keys for this browser and origin, including historical dates, running timers and unknown keys.
 
 1. Finish timers, save edits and close other tracker tabs. Choose a trusted file under **Preview restore**. Version 1 stores raw key/value string pairs and a SHA-256 checksum for accidental corruption. The checksum does not authenticate the file. Restore checks the file envelope, unique tracker keys and string values. Warnings about unfamiliar record shapes are advisory. Both downloads preserve the original strings, including unknown fields and values that are not JSON.
 2. Review the counts and expand **Review storage keys**. Restore replaces the entire tracker snapshot. Local tracker keys missing from the file will be removed. Other applications' keys stay untouched.
@@ -25,4 +29,4 @@ Run `node backup-smoke.cjs` with Node 22+ and installed Chrome (set `CHROME_BIN`
 
 ## Checks
 
-With Node.js, Google Chrome and playwright-core available, run `node smoke.cjs`, `node timer-smoke.cjs` and `node legacy-smoke.cjs`. Tests use a fresh browser context and block external HTTPS requests.
+With Node.js, Google Chrome and playwright-core available, run `node smoke.cjs`, `node timer-smoke.cjs`, `node timer-storage-smoke.cjs` and `node legacy-smoke.cjs`. Tests use a fresh browser context and block external HTTPS requests.

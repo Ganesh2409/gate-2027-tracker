@@ -505,7 +505,7 @@ if (location.hash === '#recovery') {
   trackerBackup.recovery();
 } else {
   // Ordered classic scripts. Recovery must work even if a legacy record breaks startup.
-  for (const name of ['data','logic','settings','master','render']) {
+  for (const name of ['data','logic','cloud','settings','master','render']) {
     const script = document.createElement('script');
     script.async = false;
     script.src = 'g27-' + name + '.js';

@@ -27,6 +27,11 @@ const trackerBackup = (() => {
     return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2,'0')).join('');
   }
 
+  async function archive(entries) {
+    const data = {format, version, createdAt:new Date().toISOString(), entries};
+    return JSON.stringify({...data, sha256:await digest(data)}, null, 2);
+  }
+
   // A different tab can write while the checksum is being computed.
   async function encode(entries) {
     let changed = false;
@@ -35,10 +40,9 @@ const trackerBackup = (() => {
     };
     window.addEventListener('storage',observe);
     try {
-      const data = {format, version, createdAt:new Date().toISOString(), entries};
-      const sha256 = await digest(data);
+      const json = await archive(entries);
       if (changed || !matches(entries)) throw Error('Storage changed during backup. Close other tracker tabs and try again.');
-      return JSON.stringify({...data, sha256}, null, 2);
+      return json;
     } finally {
       window.removeEventListener('storage',observe);
     }
@@ -116,20 +120,23 @@ const trackerBackup = (() => {
     return entries.length === values.size && entries.every(([key,raw]) => values.get(key) === raw);
   }
 
-  function replace(before, after) {
+  function replace(before, after, first=[]) {
     const changes = diff(before, after);
     if (!matches(before)) throw Error('Storage changed since preview. Select the file again.');
     const next = new Map(after), old = new Map(before), written = [];
     // Free space first. Undo in reverse order if a write or verification fails.
     const updates = [...changes.Replaced, ...changes.Added];
     const growth = key => next.get(key).length - (old.get(key)?.length || 0);
-    updates.sort((a,b) => growth(a) - growth(b));
+    // Timer commits must persist the study credit before touching clock state.
+    const priority = k => first.includes(k) ? first.indexOf(k) : first.length;
+    updates.sort((a,b) => priority(a) - priority(b) || growth(a) - growth(b));
     try {
       for (const key of [...changes.Removed, ...updates]) {
         if (localStorage.getItem(key) !== (old.get(key) ?? null)) throw Error();
         if (next.has(key)) localStorage.setItem(key,next.get(key));
         else localStorage.removeItem(key);
         written.push(key);
+        if (localStorage.getItem(key) !== (next.get(key) ?? null)) throw Error();
       }
       if (!matches(after)) throw Error();
     } catch {
@@ -159,7 +166,7 @@ const trackerBackup = (() => {
     card.id = 'tracker-backup';
     card.innerHTML = `
       <h3>Local backup &amp; restore</h3>
-      <p>Save this browser’s tracker records as a private, unencrypted JSON file. A checksum detects damage but cannot prove who created a file. Only use files you trust. Close other tracker tabs and stop timers before restoring.</p>
+      <p>Backups are unencrypted. Restore only files you trust.</p>
       <button type="button">Download backup</button>
       <label>Preview restore <input type="file" accept=".json,application/json"></label>
       <p role="status"></p>
@@ -201,13 +208,12 @@ const trackerBackup = (() => {
         const rows = Object.entries(groups);
         status.textContent = 'Version ' + version + ' • ' + data.createdAt + ' • ' +
           rows.map(([name,keys]) => name + ' ' + keys.length).join(' · ') +
-          '. Restore replaces all tracker data, including timer state. Keys absent from the file will be removed.';
+          '. Restore replaces all tracker data, including timers, and removes keys missing from the file.';
         details.querySelector('pre').textContent = rows.map(([name,keys]) => name + '\n' + keys.join('\n')).join('\n\n');
         details.hidden = false;
         if (data.entries.some(([key,raw]) => ['g27_sta','g27_pst'].includes(key) && Number(raw)>0))
           status.textContent += ' This file contains a running timer. Elapsed time includes time since its saved start.';
         if (!groups.Added.length && !groups.Removed.length && !groups.Replaced.length) return;
-        status.textContent += ' After restore, recovery mode opens before the tracker reads these records.';
         const warnings = displayWarnings(data.entries);
         if (warnings.length) status.textContent += ' These keys will be preserved but may not display correctly: ' + warnings.join(', ');
         const backup = await encode(before);
@@ -227,10 +233,19 @@ const trackerBackup = (() => {
       safety.hidden = true;
       restore.hidden = false;
     };
-    restore.onclick = () => {
-      if (!pending || restore.hidden || !confirm('Replace all GATE Tracker records in this browser and reload? Unsaved edits will be lost.')) return;
+    restore.onclick = async () => {
+      if (!pending || restore.hidden || !confirm('Close other tracker tabs and stop timers before restoring. Restore replaces this browser’s tracker records and reloads the page. Unsaved edits will be lost. Continue?')) return;
       try {
-        replace(pending.before,pending.after);
+        const plan=pending;
+        const apply=()=>{
+          if(pending!==plan)throw Error('Preview changed. Select the file again.');
+          // Disable enrollment before replacing records, including in recovery mode.
+          localStorage.removeItem('gate-sync-active');
+          replace(plan.before,plan.after);
+        };
+        if(navigator.locks&&localStorage.getItem('gate-sync-active'))
+          await navigator.locks.request('gate-tracker-sync',apply);
+        else apply();
         // Keep the same file URL/storage area. Do not let startup write to the snapshot.
         location.hash = 'recovery';
         location.reload();
@@ -258,5 +273,5 @@ const trackerBackup = (() => {
       }
     } catch (e) { info.textContent = e.message; }
   }
-  return {panel,recovery};
+  return {panel,recovery,snapshot,encode,archive,download,replace};
 })();

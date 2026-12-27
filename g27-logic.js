@@ -3,27 +3,64 @@
 
 // ── localStorage ──────────────────────────────────────────────
 function lg(k){try{const v=localStorage.getItem(k);return v!==null?JSON.parse(v):null}catch{return null}}
-function ls(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}
+function saveRaw(k,raw){
+  if(localStorage.getItem(k)===raw)return;
+  try{localStorage.setItem(k,raw);}
+  catch(e){gateCloud.writeFailed();throw e;}
+  gateCloud.changed(k);
+}
+function ls(k,v){
+  try{saveRaw(k,JSON.stringify(v))}
+  catch{alert('Local save failed. Check browser storage before continuing.')}
+}
 
 // ── ACCURATE TIMER ────────────────────────────────────────────
 function tElapsed(){return Math.floor(tSeconds())}
 function tSeconds(){const acc=lg('g27_acc')||0;const st=lg('g27_sta');if(!st)return acc;return acc+Math.max(0,Date.now()-st)/1000}
-function tStart(){if(lg('g27_sta'))return;ls('g27_sta',Date.now());const std=lg('g27_studied')||{};std[todayKey()]=true;ls('g27_studied',std)}
-function tPause(){ls('g27_acc',tSeconds());ls('g27_free_paused',true);ls('g27_sta',null)}
-function tSaveStop(){const td=todayKey();ls('g27_total_'+td,(lg('g27_total_'+td)||0)+tElapsed());tReset()}
-function tReset(){ls('g27_free_paused',false);ls('g27_acc',0);ls('g27_sta',null)}
+// Use the restore writer's exact comparisons, write verification and guarded undo.
+const freeReset={g27_free_paused:false,g27_acc:0,g27_sta:null};
+const pomDefaults=seconds=>({g27_pom_paused:false,g27_ptot:seconds,g27_pst:null});
+function timerCommit(build,first=[]){
+  try{
+    const before=trackerBackup.snapshot(),next=new Map(before);
+    const read=(key,fallback)=>next.has(key)?JSON.parse(next.get(key)):fallback;
+    const patch=build(read);
+    for(const [key,value] of Object.entries(patch))next.set(key,JSON.stringify(value));
+    trackerBackup.replace(before,[...next],first);
+    for(const key of Object.keys(patch))gateCloud.changed(key);
+    return true;
+  }catch(e){
+    gateCloud.writeFailed();
+    alert(e.message.includes('Rollback incomplete')?
+      'Timer rollback incomplete. Check the total and timer before retrying.':
+      'Timer change was not saved. Check storage and other tabs before retrying.');
+    return false;
+  }
+}
+function studyFlags(read,day){
+  const flags=read('g27_studied',{});
+  if(!flags||typeof flags!=='object'||Array.isArray(flags))throw Error('Invalid study flags');
+  return {...flags,[day]:true};
+}
+function tStart(){
+  if(tRunning())return false;
+  return timerCommit(read=>({g27_sta:Date.now(),g27_studied:studyFlags(read,todayKey())}));
+}
+function tPause(){return timerCommit(()=>({g27_acc:tSeconds(),g27_free_paused:true,g27_sta:null}))}
 function tRunning(){return!!lg('g27_sta')}
 function tPaused(){return!tRunning()&&((lg('g27_acc')||0)>0||!!lg('g27_free_paused'))}
-function pomStart(s){ls('g27_pom_paused',false);if(lg('g27_pst'))return;ls('g27_ptot',s);ls('g27_pst',Date.now())}
-function pomPause(){ls('g27_pom_paused',true);ls('g27_ptot',pomRem());ls('g27_pst',null)}
+function pomStart(s){
+  if(pomRunning())return false;
+  return timerCommit(()=>({...pomDefaults(s),g27_pst:Date.now()}));
+}
+function pomPause(){return timerCommit(()=>({g27_pom_paused:true,g27_ptot:pomRem(),g27_pst:null}))}
 function pomRem(){const tot=lg('g27_ptot')||0;const st=lg('g27_pst');if(!st)return tot;return Math.max(0,tot-Math.floor((Date.now()-st)/1000))}
 function pomRunning(){return!!lg('g27_pst')}
-function pomReset(s){ls('g27_pom_paused',false);ls('g27_ptot',s);ls('g27_pst',null)}
-function pomSaveStop(){
-  const pomTotal=pomLength(POM);
-  const elapsed=pomTotal-pomRem();
-  if(POM==='pom'&&elapsed>0){const td=todayKey();ls('g27_total_'+td,(lg('g27_total_'+td)||0)+elapsed);}
-  pomReset(pomTotal);
+function chooseTimerMode(mode){
+  if(timerRunning()||timerPaused())return alert('Save or reset the current timer first.');
+  if(timerCommit(()=>({g27_timer_mode:mode,...(mode==='free'?{}:pomDefaults(pomLength(mode)))}))){
+    POM=mode;render();
+  }
 }
 
 // ── REVISION REMINDERS ────────────────────────────────────────
@@ -191,14 +228,39 @@ function setFloatOpacity(op){
   if(FT_OP_VAL)FT_OP_VAL.textContent=clamped+'%';
   if(FT_OP_RANGE&&String(FT_OP_RANGE.value)!==String(clamped))FT_OP_RANGE.value=String(clamped);
 }
-function startStudy(){if(POM==='free')tStart();else pomStart(pomLength(POM));
+function startStudy(){
+  if(!(POM==='free'?tStart():pomStart(pomLength(POM))))return;
   render();
   if(popButton&&!timerWindow)popTimer();
 }
 function pauseStudy(){if(POM==='free')tPause();else pomPause();render()}
 function resumeStudy(){if(POM==='free')tStart();else pomStart(pomRem());render()}
-function saveStudy(){if(POM==='free')tSaveStop();else pomSaveStop();if(['free','pom'].includes(POM))markStudiedToday();SAVED=true;setTimeout(()=>{SAVED=false;render()},2000);render()}
-function resetStudy(){tReset();pomReset(pomLength(POM));render()}
+function saveStudy(){
+  if(!timerRunning()&&!timerPaused())return;
+  const day=todayKey(),key='g27_total_'+day,mode=POM;
+  const clockKeys=mode==='free'?['g27_sta','g27_acc','g27_free_paused']:['g27_pst','g27_ptot','g27_pom_paused'];
+  const clock=()=>JSON.stringify([...clockKeys,'g27_timer_mode'].map(k=>localStorage.getItem(k)));
+  const original=clock(),duration=pomLength(mode);
+  const elapsed=mode==='free'?tElapsed():duration-pomRem();
+  const commit=()=>{
+    if(mode!==POM||original!==clock()||(lg('g27_timer_mode')||'free')!==mode){
+      render();return;
+    }
+    const ok=timerCommit(read=>{
+      if(mode!=='free'&&mode!=='pom')return pomDefaults(duration);
+      const total=read(key,0);
+      if(!Number.isFinite(total)||!Number.isFinite(elapsed)||elapsed<0)throw Error('Invalid time');
+      return {[key]:total+elapsed,g27_studied:studyFlags(read,day),
+        ...(mode==='free'?freeReset:pomDefaults(duration))};
+    },[key,'g27_studied']);
+    if(!ok){SAVED=false;render();return;}
+    SAVED=true;setTimeout(()=>{SAVED=false;render()},2000);render();
+  };
+  // Two tabs can click Save on the same session. Recheck the original clock under the lock.
+  if(navigator.locks)return navigator.locks.request('gate-tracker-sync',commit);
+  commit();
+}
+function resetStudy(){timerCommit(()=>({...freeReset,...pomDefaults(pomLength(POM))}));render()}
 let timerWindow=null,openingTimer=false,popButton;
 function timerRunning(){return POM==='free'?tRunning():pomRunning()}
 function timerPaused(){return POM==='free'?tPaused():!!lg('g27_pom_paused')}
@@ -394,14 +456,19 @@ function markStudiedToday(){const std=lg('g27_studied')||{};std[todayKey()]=true
 function resetTodayData(){
  if(!confirm('Clear the current day timer, tasks and study flags? This cannot be undone.'))return;
  const td=todayKey();
- tReset();
- ls('g27_total_'+td,0);
- ls('g27_win_'+td,{lecture:false,dpp:false,recall:false,pyq:false});
- ls('g27_tile_done_'+td,{});
- ls('g27_custom_'+td,[]);
- const std=lg('g27_studied')||{};
- delete std[td];
- ls('g27_studied',std);
+ const saved=timerCommit(read=>{
+  const flags=studyFlags(read,td);
+  delete flags[td];
+  return {
+   ...freeReset,...pomDefaults(pomLength(POM)),
+   ['g27_total_'+td]:0,
+   ['g27_win_'+td]:{lecture:false,dpp:false,recall:false,pyq:false},
+   ['g27_tile_done_'+td]:{},
+   ['g27_custom_'+td]:[],
+   g27_studied:flags
+  };
+ });
+ if(!saved)return;
  SAVED=false;
  render();
 }

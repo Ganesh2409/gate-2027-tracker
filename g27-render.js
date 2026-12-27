@@ -41,7 +41,7 @@ function renderTimer(){
 
   return div('card',[
     div('ct',['Study Timer']),
-    div('tmode-row',[['free','Free'],['pom',lengths.pom+' min focus'],['short',lengths.short+' min break'],['long',lengths.long+' min break']].map(([mode,label])=>el('button','tmode'+(POM===mode?' on':''),[label],{onClick:()=>{if(running||paused)return alert('Save or reset the current timer first.');POM=mode;ls('g27_timer_mode',mode);if(mode!=='free')pomReset(pomLength(mode));render()}}))),
+    div('tmode-row',[['free','Free'],['pom',lengths.pom+' min focus'],['short',lengths.short+' min break'],['long',lengths.long+' min break']].map(([mode,label])=>el('button','tmode'+(POM===mode?' on':''),[label],{onClick:()=>chooseTimerMode(mode)}))),
     div('timer-face',[
       isPom?(() => {const b=div('tbar');const f=div('tbar-f',[],{id:'g27-pom-bar'});f.style.width=pomPct+'%';b.appendChild(f);return b})():'',
       div('timer-num'+(running?' run':paused?' paused':''),[fmtSecs(isPom?pomSecs:elapsed)],{id:'g27-tmr-num'}),
@@ -455,8 +455,8 @@ function renderDrillMode(){
     const dBtn=el('button','drill-btn',['Mark Done'],{onClick:()=>{const t=lg('g27_topics')||{};t[item.topicKey]=true;ls('g27_topics',t);revSchedule(item.subjId,item.topicName);updateSubjTouch(item.subjId);markStudiedToday();render();}});
     row.appendChild(info);row.appendChild(dBtn);return row;
   });
-  const hint=document.createElement('p');hint.style.cssText='font-size:11px;color:var(--tx3);margin-bottom:10px';hint.textContent='High-impact incomplete topics · sorted by GATE weight × completion gap';
-  content.appendChild(hint);rows.forEach(r=>content.appendChild(r));disclosure.appendChild(content);return disclosure;
+  summary.title='Ranked by GATE weight × completion gap';
+  rows.forEach(r=>content.appendChild(r));disclosure.appendChild(content);return disclosure;
 }
 
 // ── PYQ SCORE TRACKER (Feature 3) ─────────────────────────────
@@ -499,9 +499,6 @@ function renderPYQTracker(){
   const formRow=div('pyq-row');
   formRow.appendChild(sel);formRow.appendChild(scoreInp);formRow.appendChild(slash);formRow.appendChild(totalInp);formRow.appendChild(logBtn);
 
-  const hint=document.createElement('p');
-  hint.style.cssText='font-size:11px;color:var(--tx3);margin-bottom:10px';
-  hint.textContent='Log your GATE PYQ paper scores to track improvement over time';
 
   let body=null;
   if(scores.length>0){
@@ -533,7 +530,7 @@ function renderPYQTracker(){
     body=div('');body.appendChild(barsWrap);listRows.forEach(r=>body.appendChild(r));
   }
 
-  return div('card',[div('ct',['PYQ Score Tracker']),hint,formRow,body].filter(Boolean));
+  return div('card',[div('ct',['PYQ Score Tracker']),formRow,body].filter(Boolean));
 }
 
 function renderToday(){return div('',[renderTiles(),renderTimer()])}
@@ -574,7 +571,7 @@ function renderNotes(){
   const cards=localStorage.getItem('g27_note_cards')===null?[]:lg('g27_note_cards');
   const mistakes=localStorage.getItem('g27_mistakes')===null?[]:lg('g27_mistakes');
   if([cards,mistakes].some(list=>!Array.isArray(list)||list.some(r=>!r||typeof r!=='object'||Array.isArray(r))))
-    return div('card',['Unrecognized notes or mistake list. Download the original records in Settings before recovery.']);
+    return div('card',['Could not read saved notes or mistakes. Your data is unchanged.']);
   const noteText=v=>v==null?'':typeof v==='string'?v:JSON.stringify(v);
   const q=NOTE_SEARCH.toLowerCase().trim();
   const visCards=q?cards.filter(c=>noteText(c.title).toLowerCase().includes(q)||noteText(c.content).toLowerCase().includes(q)):cards;
@@ -655,13 +652,12 @@ function renderNotes(){
     const arr=lg('g27_note_cards')||[];const idx=arr.findIndex(c=>c.id===NOTE_DRAG_SRC);
     if(idx>=0){arr[idx].category='unsorted';ls('g27_note_cards',arr);}render();
   });
-  const zt2=div('note-zone-title');zt2.textContent='🗒 New Notes — drag to a category below';unsortedZone.appendChild(zt2);
-  if(unsorted.length===0){const em=div('note-zone-empty');em.textContent='Saved notes will appear here';unsortedZone.appendChild(em);}
-  else unsorted.forEach(c=>unsortedZone.appendChild(makeNoteCard(c)));
+  const zt2=div('note-zone-title');zt2.textContent='New Notes';unsortedZone.appendChild(zt2);
+  unsorted.forEach(c=>unsortedZone.appendChild(makeNoteCard(c)));
 
   const newCard=div('card',[unsortedZone]);
   const libCard=div('card',[
-    div('ct',['Notes Library'+(q?' — '+visCards.length+' result(s)':' — drag cards to sort')]),
+    div('ct',['Notes Library']),
     makeZone('important','⭐ Very Important','zone-imp'),
     makeZone('good','📌 Good to Remember','zone-good'),
   ]);
@@ -716,7 +712,7 @@ function renderRevision(){
 
  let savedNotifs=lg('g27_notifs');
  if(!Array.isArray(savedNotifs)&&localStorage.getItem('g27_notifs')!==null)
-  return div('card',['Unrecognized notification data. Download the original records in Settings before recovery.']);
+  return div('card',['Could not read saved notifications. Your data is unchanged.']);
  if(!Array.isArray(savedNotifs)){savedNotifs=(lg('g27_notif_times')||['06:00','13:30','21:00']).map((t,i)=>({id:'n_'+Date.now()+'_'+i,time:t,title:i===0?'Morning Revision':'GATE Study Reminder'}));ls('g27_notifs',savedNotifs);}function saveNotifField(i,key,val){const arr=[...(lg('g27_notifs')||[])];if(arr[i]){arr[i][key]=val;ls('g27_notifs',arr);}}function buildTimeSelect(i,n){const t12=to12h(n.time||'09:00');const wrap=div('notif-time-12');const hour=document.createElement('select');hour.className='notif-time-sel';for(let h=1;h<=12;h++){const o=document.createElement('option');o.value=String(h);o.textContent=String(h).padStart(2,'0');if(String(h)===t12.hour)o.selected=true;hour.appendChild(o);}const minute=document.createElement('select');minute.className='notif-time-sel';for(let m=0;m<60;m+=5){const mm=String(m).padStart(2,'0');const o=document.createElement('option');o.value=mm;o.textContent=mm;if(mm===t12.minute)o.selected=true;minute.appendChild(o);}const ampm=document.createElement('select');ampm.className='notif-time-sel';['AM','PM'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;if(v===t12.ampm)o.selected=true;ampm.appendChild(o);});function update(){saveNotifField(i,'time',from12h(hour.value,minute.value,ampm.value));}hour.onchange=update;minute.onchange=update;ampm.onchange=update;wrap.appendChild(hour);wrap.appendChild(document.createTextNode(':'));wrap.appendChild(minute);wrap.appendChild(ampm);return wrap;}const notifCard=div('notif-card',[div('ct',['📣 Daily Notifications']),...savedNotifs.map((n,i)=>{const row=div('notif-compact-row');const title=document.createElement('input');title.type='text';title.className='notif-title-inp';title.placeholder='Notification title';title.value=n.title||'';title.oninput=e=>saveNotifField(i,'title',e.target.value);const rm=document.createElement('button');rm.className='notif-rm';rm.textContent='×';rm.title='Delete notification';rm.onclick=()=>{const arr=[...(lg('g27_notifs')||[])];arr.splice(i,1);ls('g27_notifs',arr);render();};row.appendChild(title);row.appendChild(buildTimeSelect(i,n));row.appendChild(rm);return row;}),(()=>{const b=document.createElement('button');b.className='btn btn-gh';b.style.cssText='font-size:12px;padding:7px 14px;margin-top:10px';b.textContent='+ Add Notification';b.onclick=()=>{const arr=[...(lg('g27_notifs')||[])];arr.push({id:'n_'+Date.now(),time:'09:00',title:'GATE Study Reminder'});ls('g27_notifs',arr);render();};return b})(),div('notif-footer',[(()=>{const tog=document.createElement('button');tog.className='tog '+(notifOn?'on':'off');const knob=div('tog-knob');tog.appendChild(knob);tog.onclick=()=>{const newState=!notifOn;ls('g27_notif_on',newState);ensureAudio();playKrishnaFlute();if(newState&&'Notification'in window&&Notification.permission==='default'){Notification.requestPermission().then(()=>{showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');render();});}else if(newState){showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');}render();};return tog})(),(()=>{const l=div('notif-lbl');l.textContent=notifOn?'Screen popup ON':'Tap to enable screen popups';return l})()])]);
 
   const subjCards=REV_SUBJECTS_LIST.map(subj=>{
@@ -749,7 +745,7 @@ function renderRevision(){
       inp.onkeydown=e=>{if(e.key==='Enter')addEntry();};addBtn.onclick=addEntry;
       addRow.appendChild(inp);addRow.appendChild(addBtn);body.appendChild(addRow);
 
-      if(entries.length===0){const em=div('note-zone-empty');em.textContent='No subtopics logged yet. Add what you studied today.';body.appendChild(em);}
+      if(entries.length===0){const em=div('note-zone-empty');em.textContent='No subtopics logged';body.appendChild(em);}
       else{
         entries.sort((a,b)=>b.learnedOn.localeCompare(a.learnedOn)).forEach(entry=>{
           const anyDue=REV_DAYS.some(d=>{const base=new Date(entry.learnedOn+'T12:00:00');const dd=new Date(base);dd.setDate(base.getDate()+reviewOffset(d));return dateKey(dd)===today&&!(entry.done&&entry.done[d]);});
@@ -861,6 +857,8 @@ function render(){
   root.innerHTML='';
   root.appendChild(renderNav());
   root.appendChild(renderTabs());
+  const badge=gateCloud.badge();
+  if(badge)root.querySelector('.nav').append(badge);
   const main=div('main');
   if(TAB==='dashboard')main.appendChild(renderDashboard());
   else if(TAB==='master')main.appendChild(masterPanel(false)); else if(TAB==='today')main.appendChild(renderToday());
@@ -869,7 +867,7 @@ function render(){
   else if(TAB==='calendar')main.appendChild(renderCalendar());
   else if(TAB==='notes')main.appendChild(renderNotes());
   else if(TAB==='gaps')main.appendChild(renderGaps());
-  else if(TAB==='settings')main.appendChild(renderSettings());
+  else if(TAB==='settings')main.append(div('master',[gateCloud.panel()]),renderSettings());
   else if(TAB==='resources')main.appendChild(renderResources());
   main.appendChild(renderFooter());
   root.appendChild(main);
@@ -888,3 +886,4 @@ setInterval(()=>{if(ensureDailyRollover()&&!isDataEntryActive())render();},30000
 setupNotifications();
 coreLogicSelfCheck();
 render();
+gateCloud.start();

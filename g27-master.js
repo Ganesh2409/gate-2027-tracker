@@ -60,7 +60,7 @@ function openSubjectReview(id){
 function reviewPanel(compact){
  const due=calRevisionItemsForDate(todayKey());
  const box=div('card master reviewPanel',[el('h3','',['Revision · '+due.length+' due or overdue'])]);
- if(!due.length)box.append(el('p','',['Nothing due. After studying, close your notes and explain the topic from memory. Add it in Revision or check the topic in Phases.']));
+ if(!due.length)box.append(el('p','',['Nothing due']));
  due.slice(0,compact?3:due.length).forEach(item=>box.append(calRevisionRow(item)));
  if(compact){
   box.append(btn('','Revision strategy & queue',()=>{TAB='revision';ls('g27_tab',TAB);render()}));
@@ -88,7 +88,7 @@ function elapsedStat(){
  const box=statEl(daysElapsed(),'Elapsed days');
  const reset=btn('elapsedReset','↻',()=>{
   if(!confirm('Start the elapsed counter today? All study history stays unchanged.'))return;
-  try{localStorage.setItem('g27_elapsed_start',JSON.stringify(todayKey()));refreshElapsed()}
+  try{saveRaw('g27_elapsed_start',JSON.stringify(todayKey()));refreshElapsed()}
   catch{alert('Start date could not be saved. Check browser storage.')}
  });
  reset.title='Reset elapsed days only';reset.setAttribute('aria-label',reset.title);
@@ -137,10 +137,20 @@ function masterSubjects(db,allocation=buildAllocation(db)){
 }
 function masterPanel(compact){
  const root=div('card master'),today=todayKey(),raw=localStorage.getItem(masterKey);
- const db=JSON.parse(raw)||{subjects:{},Daily:[],Mocks:[],Errors:[]};
+ let stored;
+ try{stored=JSON.parse(raw)}catch{}
+ const object=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+ if(raw!==null&&(!object(stored)||
+    ('subjects' in stored&&(!object(stored.subjects)||Object.values(stored.subjects).some(row=>!object(row))))||
+    ['Daily','Mocks','Errors'].some(key=>key in stored&&(!Array.isArray(stored[key])||
+      stored[key].some(row=>!object(row)||typeof row.date!=='string'))))){
+  root.append(el('p','warn',['Master Tracker could not read this saved record. Your data is unchanged.']));
+  return root
+ }
+ const db={subjects:{},Daily:[],Mocks:[],Errors:[],...stored};
  const allocation=buildAllocation(db),subjects=masterSubjects(db,allocation);
  const subject=id=>subjects.find(s=>s.id===id),name=id=>subject(id)?.name;
- const pending=focusIds.reduce((n,id)=>n+subject(id).pending,0);
+ const pending=focusIds.reduce((n,id)=>n+(subject(id)?.pending??0),0);
  const days=studyDays(today<planStart?planStart:today,planEnd).length;
  const add=(...items)=>root.append(...items);
  const note=(t,c='')=>el('p',c,[t]);
@@ -155,7 +165,7 @@ function masterPanel(compact){
  add(heading(fmtDate(planEnd)+' · Study roadmap'),div('metrics',[
   [pending,'pending / '+allocation.length],[days,'study days'],[days?(pending/days).toFixed(2):'—','per study day'],[days?(weekdays.length*pending/days).toFixed(1):'—','per full week']
  ].map(([v,k])=>div('',[el('strong','',[v]),k]))),
- note(fmtDate(planStart)+' to '+fmtDate(planEnd)+' | '+weekdays.map(i=>weekNames[i]).join(', ')+'. Targets use the opening balance. Pace updates with daily logs.'));
+ note(fmtDate(planStart)+' to '+fmtDate(planEnd)+' · '+weekdays.map(i=>weekNames[i]).join(', ')));
  if(planEnd>=examSessions[examPaper()].slice(0,10))add(note('This plan extends to or beyond the selected CS session on '+fmtDate(examSessions[examPaper()].slice(0,10))+'. Adjust dates in Settings.','warn'));
  const summary=list=>table(['Subject','Total','Done','Left','Progress','Target','Status'],list.map(s=>[
   s.name,s.total??(s.id==='cp'?'12+':null),s.done??(s.count?s.count+'+':null),s.pending,percent(s.done,s.total),s.target,
@@ -166,7 +176,7 @@ function masterPanel(compact){
   return root
  }
  add(div('switches',['Lectures','Daily','PYQs','Revision','Mocks','Errors','Reports'].map(v=>btn(masterView===v?'primary':'',v,()=>open(v)))));
- const view=masterView,rows=db[view],edit=rows?.[editorIndex]||{};
+ const view=masterView,rows=['Daily','Mocks','Errors'].includes(view)?db[view]:null,edit=rows?.[editorIndex]||{};
  const options=Object.fromEntries(subjects.map(s=>[s.id,s.name]));
  const yes={Yes:'Yes',No:'No'};
  const fields={
@@ -195,7 +205,7 @@ function masterPanel(compact){
     if(k==='target')x.value=db.subjects[s.id]?.target||'';if(k==='total')x.max=10000
    }
   }
-  if(!rows){inputs.subject.value=options[reviewSubject]?reviewSubject:focusIds[0];reviewSubject='';inputs.subject.onchange=populate}
+  if(!rows){inputs.subject.value=[reviewSubject,...focusIds].find(id=>subject(id))||subjects[0]?.id||'';reviewSubject='';inputs.subject.onchange=populate}
   populate();
   f.append(el('button','primary',[editorIndex<0?'Save '+view:'Save changes'],{type:'submit'}));
   if(editorIndex>=0)f.append(btn('','Cancel',()=>open(view)));
@@ -216,7 +226,7 @@ function masterPanel(compact){
      if(s.available!=null&&(s.prior||0)+sumField(other.filter(a=>a.subject===s.id),'attempt')+(r.attempt||0)>s.available)return alert('PYQs exceed available questions.');
     }
     if(r.wrong!=null&&(r.attempt==null||r.wrong>r.attempt))return alert('Check attempted and incorrect counts.');
-    if(editorIndex<0)rows.push(r);else rows[editorIndex]=r
+    if(editorIndex<0)rows.push(r);else rows[editorIndex]={...edit,...r}
    }else{
     if(view==='Lectures'){
      if(focusIds.includes(s.id)&&(r.total==null||r.opening==null))return alert('A priority subject needs an exact total and confirmed opening count.');
@@ -232,20 +242,21 @@ function masterPanel(compact){
     if(view==='Revision'&&(r.finished&&s.pending>0||r.r1&&(!r.finished||r.r1<r.finished)||r.r2&&(!r.r1||r.r2<r.r1)||r.r3&&(!r.r2||r.r3<r.r2)))return alert('Check lecture progress and revision order.');
     delete r.subject;db.subjects[s.id]={...db.subjects[s.id],...r}
    }
-   try{localStorage.setItem(masterKey,JSON.stringify(db))}catch{return alert('Storage unavailable. Changes were not saved.')}
+   const updated=rows?{...stored,[view]:rows}:{...stored,subjects:db.subjects};
+   try{saveRaw(masterKey,JSON.stringify(updated))}catch{return alert('Storage unavailable. Changes were not saved.')}
    open(view)
   };
   return f
  }
  const tips={
- Lectures:'Sorted by total, using the lower bound for C. Blank means unknown. Opening counts exclude all Daily entries. Leave Target blank for a calculated priority deadline. A manual date overrides the displayed deadline.',
- Daily:'One row per subject per day. Save only newly completed lectures and distinct PYQs. Edit the row for additional sessions. Hours are manual, separate from timer logs.',
- PYQs:'Enter prior counts excluding Daily entries. Enter 0 only if verified. Daily attempts are added automatically. Paper scores remain separate.',
- Revision:'R1 on completion, R2 '+r2Gap+' days after R1. Set R3 before your first mock or exam. Enter actual dates only after revising.',
- Mocks:'Use comparable tests scored out of 100. Accuracy uses attempted minus incorrect. Change is in marks from the previous test.',
- Errors:'Record the question and why you missed it. Mark resolved after an independent retry.'
+ Lectures:'Exclude Daily entries from opening counts. Leave Target blank for a calculated deadline.',
+ Daily:'One row per subject per day. Log new lectures and distinct PYQs. Enter hours separately from the timer.',
+ PYQs:'Exclude Daily entries from prior counts. Leave unknown totals blank.',
+ Revision:'R1 on completion. R2 '+r2Gap+' days after R1. Set R3 before your first mock or exam.',
+ Errors:'Mark resolved after an independent retry.'
  };
- if(view!=='Reports')add(note(tips[view]),form());
+ if(tips[view])add(note(tips[view]));
+ if(view!=='Reports')add(form());
  if(view==='Lectures')add(summary(subjects));
  if(view==='Daily'||view==='Errors'||view==='Mocks'){
   const sorted=rows.map((r,i)=>({...r,i})).sort((a,b)=>a.date.localeCompare(b.date));
@@ -291,8 +302,8 @@ function masterPanel(compact){
    const behind=subjects.filter(s=>focusIds.includes(s.id)&&sumField(db.Daily.filter(r=>r.date>=planStart&&r.date<=b&&r.subject===s.id),'lectures')<allocation.filter(x=>x.id===s.id&&x.date<=b&&x.date<today).length);
    const weak=[...db.Errors.filter(r=>r.date<=b&&r.resolved!=='Yes').map(r=>r.topic),...db.Mocks.filter(r=>r.date>=a&&r.date<=b).map(r=>r.weak)].filter(Boolean);
    add(heading(title+' · '+a+' – '+b),table(['Plan','Logged','Completion','Consistency','PYQ accuracy'],[[plan,n,percent(n,plan),dates.length?active+'/'+dates.length+' · '+percent(active,dates.length):null,logs.some(r=>r.attempt&&r.correct==null)?null:percent(sumField(logs,'correct'),sumField(logs,'attempt'))]]),
-   note('Behind based on logs through completed days · '+(behind.map(s=>s.name).join(', ')||'None indicated')),
-   note('Practise · '+(weak.join(', ')||'No weak areas recorded')+'. Review missed PYQs before new lectures.'))
+   note('Behind · '+(behind.map(s=>s.name).join(', ')||'None')),
+   note('Weak areas · '+(weak.join(', ')||'None recorded')))
   }
   report('Week',week,shiftDay(week,6));report('Month',month,shiftDay(end.toISOString().slice(0,10),-1));
   add(heading('Next week · '+shiftDay(week,7)),note(mix(shiftDay(week,7),shiftDay(week,13))),heading('Original weekly targets'));
@@ -303,6 +314,5 @@ function masterPanel(compact){
   }
   add(table(['Monday','Lectures','Focus'],schedule))
  }
- add(note('Saved in this browser profile. Legacy calendar, timer and checklist entries stay separate to avoid double counting.'));
  return root
 }

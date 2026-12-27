@@ -63,6 +63,7 @@ async function run() {
     await send('Page.navigate',{url:pathToFileURL(path.join(__dirname,'gate2027.html')).href});
     await until(() => js('typeof render === "function" && document.readyState === "complete"'));
     await js("TAB='settings'; ls('g27_tab',TAB); render();");
+    await js('document.body.append(trackerBackup.panel())');
     const read = () => js('({...localStorage})');
     const fixture = {
       acc:3.25,sta:null,free_paused:true,pom_paused:false,pst:null,ptot:1500,timer_mode:'free',
