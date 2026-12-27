@@ -13,6 +13,8 @@ This build points to the configured single-owner Supabase project. The tracker w
 
 ## Verify before relying on it
 
+Apply [storage-usage.sql](storage-usage.sql) once after installing the tracker schema. The optional Settings ring compares the current PostgreSQL database size with 500 MB. Supabase's dashboard may include additional storage. A failed size lookup leaves sync available.
+
 Prefer a clean browser profile and a synthetic study record for a first end-to-end check. Saving a record persists it. If a previously tested project becomes the live project, its test records remain available to the owner until explicitly edited or removed.
 
 - In SQL Editor use `select revision, enabled from tracker_private.owner;` and `select count(*), max(version) from tracker_private.records;`. After import expect a positive revision and a nonzero key count. No raw records need to be printed.

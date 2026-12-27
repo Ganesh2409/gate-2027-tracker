@@ -193,8 +193,6 @@ function ensureDailyRollover(){
   ls('g27_last_active_day',now);
   CUSTOM_INPUT='';
   NOTE_VAL=lg('g27_note_'+now)||'';
-  NOTE_TITLE='';
-  NOTE_CONTENT='';
   NOTE_SAVED=false;
   SAVED=false;
   DRAG_SRC=null;

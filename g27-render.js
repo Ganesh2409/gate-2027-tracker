@@ -567,20 +567,84 @@ function renderPhases(){
 }
 
 // ── NOTES (Card System) ───────────────────────────────────────
+const noteSubjects=new Map([['general','General'],...REV_SUBJECTS_LIST.map(s=>[s.id,s.name])]);
+const importance=new Map([['unsorted','Normal'],['good','📌 Good to Remember'],['important','⭐ Very Important']]);
+const noteFilters={subject:'',category:'',topic:''};
+const collapsedSubjects=new Set();
+const emptyNote=()=>({subject:'general',category:'unsorted',topics:'',editing:null});
+let noteDraft=emptyNote();
+
 function renderNotes(){
-  const cards=localStorage.getItem('g27_note_cards')===null?[]:lg('g27_note_cards');
+  const key='g27_note_cards';
+  const raw=localStorage.getItem(key);
+  const cards=raw===null?[]:lg(key);
   const mistakes=localStorage.getItem('g27_mistakes')===null?[]:lg('g27_mistakes');
   if([cards,mistakes].some(list=>!Array.isArray(list)||list.some(r=>!r||typeof r!=='object'||Array.isArray(r))))
     return div('card',['Could not read saved notes or mistakes. Your data is unchanged.']);
   const noteText=v=>v==null?'':typeof v==='string'?v:JSON.stringify(v);
   const q=NOTE_SEARCH.toLowerCase().trim();
-  const visCards=q?cards.filter(c=>noteText(c.title).toLowerCase().includes(q)||noteText(c.content).toLowerCase().includes(q)):cards;
+  const subjectOf=c=>noteSubjects.has(c.subject)?c.subject:'general';
+  const categoryOf=c=>importance.has(c.category)?c.category:'unsorted';
+  const topicsOf=c=>Array.isArray(c.topicTags)?c.topicTags.filter(t=>typeof t==='string'):[];
+  const topics=new Map();
+  for(const card of cards)for(const t of topicsOf(card))topics.set(t.toLowerCase(),t);
+  if(!topics.has(noteFilters.topic))noteFilters.topic='';
+  const visCards=cards.filter(c=>
+    (!noteFilters.subject||subjectOf(c)===noteFilters.subject)&&
+    (!noteFilters.category||categoryOf(c)===noteFilters.category)&&
+    (!noteFilters.topic||topicsOf(c).some(t=>t.toLowerCase()===noteFilters.topic))&&
+    (!q||[noteText(c.title),noteText(c.content),...topicsOf(c)].some(t=>t.toLowerCase().includes(q)))
+  );
 
+  function dropdown(label,options,model,field,all){
+    const select=el('select','',[],{'aria-label':label});
+    if(all)select.add(new Option(all,''));
+    for(const [id,name] of options)select.add(new Option(name,id));
+    select.value=model[field];
+    select.onchange=()=>{
+      model[field]=select.value;
+      if(all)render();
+    };
+    return el('label','',[label,select]);
+  }
+
+  function persist(next,expected=raw){
+    if(localStorage.getItem(key)!==expected){
+      alert('Notes changed elsewhere. Copy any edits and reload before saving.');
+      return false;
+    }
+    try{saveRaw(key,JSON.stringify(next));return true}
+    catch{alert('Could not save notes. Check browser storage.');return false}
+  }
+  function clearDraft(){
+    NOTE_TITLE='';NOTE_CONTENT='';noteDraft=emptyNote();
+  }
+  function saveNote(){
+    if(!NOTE_TITLE.trim()&&!NOTE_CONTENT.trim())return;
+    const {editing,subject,category}=noteDraft;
+    const unique=new Map();
+    for(const tag of noteDraft.topics.split(',').map(t=>t.trim()).filter(Boolean)){
+      if(!unique.has(tag.toLowerCase()))unique.set(tag.toLowerCase(),tag);
+    }
+    const next=cards.slice();
+    const original=editing?cards[editing.index]:{id:'nc_'+crypto.randomUUID(),date:todayKey()};
+    const note={...original,title:NOTE_TITLE.trim()||'Untitled',content:NOTE_CONTENT.trim(),subject,category,topicTags:[...unique.values()]};
+    if(editing)next[editing.index]=note;
+    else next.unshift(note);
+    if(!persist(next,editing?editing.raw:raw))return;
+    if(!editing)markStudiedToday();
+    collapsedSubjects.delete(subject);
+    NOTE_SEARCH='';
+    Object.assign(noteFilters,{subject:'',category:'',topic:''});
+    clearDraft();render();
+  }
+  const tagInput=el('input','',[],{placeholder:'Pointers, Recursion',value:noteDraft.topics});
+  tagInput.oninput=()=>noteDraft.topics=tagInput.value;
   const searchBar=(()=>{
     const row=div('search-row');
     const inp=document.createElement('input');
     inp.type='text';inp.id='g27-note-search';inp.className='search-inp';
-    inp.placeholder='Search notes by title or content...';inp.value=NOTE_SEARCH;
+    inp.placeholder='Search titles, content or topics…';inp.value=NOTE_SEARCH;
     inp.oninput=e=>{
       NOTE_SEARCH=e.target.value;
       const cur=e.target.selectionStart;
@@ -600,68 +664,85 @@ function renderNotes(){
   })();
 
   const writeCard=div('card',[
-    div('ct',['Write a Note']),
+    div('ct',[noteDraft.editing?'Edit Note':'Write a Note']),
     (()=>{const i=document.createElement('input');i.type='text';i.className='note-title-inp';i.placeholder='Note title (e.g. DBMS — BCNF rules)';i.value=NOTE_TITLE;i.oninput=e=>NOTE_TITLE=e.target.value;return i})(),
     (()=>{const ta=document.createElement('textarea');ta.className='note-ta';ta.placeholder='Write your note here... key formulas, concepts, PYQ patterns, anything important.';ta.value=NOTE_CONTENT;ta.oninput=e=>NOTE_CONTENT=e.target.value;return ta})(),
-    (()=>{const b=document.createElement('button');b.className='note-save-btn';b.textContent='💾 Save Note';b.onclick=()=>{if(!NOTE_TITLE.trim()&&!NOTE_CONTENT.trim())return;const ex=lg('g27_note_cards')||[];ex.unshift({id:'nc_'+Date.now(),title:NOTE_TITLE.trim()||'Untitled',content:NOTE_CONTENT.trim(),category:'unsorted',date:todayKey()});ls('g27_note_cards',ex);NOTE_TITLE='';NOTE_CONTENT='';const std=lg('g27_studied')||{};std[todayKey()]=true;ls('g27_studied',std);render();};return b})(),
+    div('note-fields',[
+      dropdown('Subject',noteSubjects,noteDraft,'subject'),
+      dropdown('Importance',importance,noteDraft,'category'),
+      el('label','',['Topics (comma-separated)',tagInput])
+    ]),
+    btn('note-save-btn',noteDraft.editing?'Save changes':'Save Note',saveNote),
+    noteDraft.editing&&btn('note-edit','Cancel',()=>{clearDraft();render()})
   ]);
 
   function makeNoteCard(card){
-    const c=div('note-card');
-    c.draggable=true;
-    c.dataset.id=card.id;
-    c.addEventListener('dragstart',e=>{NOTE_DRAG_SRC=card.id;c.classList.add('dragging');e.dataTransfer.effectAllowed='move';});
-    c.addEventListener('dragend',()=>{c.classList.remove('dragging');NOTE_DRAG_SRC=null;});
-    const del=document.createElement('button');del.className='note-card-del';del.textContent='×';
-    del.onclick=()=>{const ex=lg('g27_note_cards')||[];ls('g27_note_cards',ex.filter(x=>x.id!==card.id));render();};
-    const hdr=div('note-card-hdr',[
-      (()=>{const t=div('note-card-title');t.textContent=noteText(card.title);return t})(),
-      div('note-card-meta',[(()=>{const d=div('note-card-date');d.textContent=fmtDate(card.date);return d})(),del]),
-    ]);
-    const body=div('note-card-body');body.textContent=noteText(card.content);
-    c.appendChild(hdr);if(card.content)c.appendChild(body);
-    return c;
-  }
-
-  function makeZone(category,title,cls){
-    const zone=div('note-zone '+cls);
-    zone.addEventListener('dragover',e=>{e.preventDefault();zone.classList.add('drop-active');});
-    zone.addEventListener('dragleave',()=>zone.classList.remove('drop-active'));
-    zone.addEventListener('drop',e=>{
-      e.preventDefault();zone.classList.remove('drop-active');
-      if(!NOTE_DRAG_SRC)return;
-      const arr=lg('g27_note_cards')||[];
-      const idx=arr.findIndex(c=>c.id===NOTE_DRAG_SRC);
-      if(idx>=0){arr[idx].category=category;ls('g27_note_cards',arr);}
+    const index=cards.indexOf(card);
+    const node=div('note-card');
+    node.draggable=true;
+    node.dataset.id=card.id;
+    node.ondragstart=e=>{
+      NOTE_DRAG_SRC={index,raw};
+      e.dataTransfer.setData('text/plain',noteText(card.title));
+      e.dataTransfer.effectAllowed='move';
+    };
+    node.ondragend=()=>{NOTE_DRAG_SRC=null};
+    const edit=btn('note-edit','Edit',()=>{
+      if((noteDraft.editing||NOTE_TITLE||NOTE_CONTENT||noteDraft.topics)&&!confirm('Discard current draft?'))return;
+      NOTE_TITLE=noteText(card.title);NOTE_CONTENT=noteText(card.content);
+      noteDraft={editing:{index,raw},subject:subjectOf(card),category:categoryOf(card),topics:topicsOf(card).join(', ')};
       render();
+      document.querySelector('.note-title-inp').focus();
     });
-    const zt=div('note-zone-title');zt.textContent=title;zone.appendChild(zt);
-    const zCards=visCards.filter(c=>c.category===category);
-    if(zCards.length===0){const em=div('note-zone-empty');em.textContent='Drop notes here';zone.appendChild(em);}
-    else zCards.forEach(c=>zone.appendChild(makeNoteCard(c)));
-    return zone;
+    const del=btn('note-card-del','×',()=>{
+      if(!confirm('Delete this note?'))return;
+      if(persist(cards.filter((_,i)=>i!==index)))render();
+    });
+    del.setAttribute('aria-label','Delete note');
+    const level=categoryOf(card);
+    node.append(div('note-card-hdr',[
+      div('note-card-title',[noteText(card.title)]),
+      div('note-card-meta',[div('note-card-date',[card.date?fmtDate(card.date):'']),edit,del])
+    ]),div('note-tags',[el('span',level,[importance.get(level)]),...topicsOf(card).map(t=>el('span','',[t]))]));
+    if(card.content)node.append(div('note-card-body',[noteText(card.content)]));
+    return node;
   }
-
-  const unsorted=visCards.filter(c=>c.category==='unsorted');
-  const unsortedZone=div('note-zone zone-unsorted');
-  unsortedZone.addEventListener('dragover',e=>{e.preventDefault();unsortedZone.classList.add('drop-active');});
-  unsortedZone.addEventListener('dragleave',()=>unsortedZone.classList.remove('drop-active'));
-  unsortedZone.addEventListener('drop',e=>{
-    e.preventDefault();unsortedZone.classList.remove('drop-active');
-    if(!NOTE_DRAG_SRC)return;
-    const arr=lg('g27_note_cards')||[];const idx=arr.findIndex(c=>c.id===NOTE_DRAG_SRC);
-    if(idx>=0){arr[idx].category='unsorted';ls('g27_note_cards',arr);}render();
-  });
-  const zt2=div('note-zone-title');zt2.textContent='New Notes';unsortedZone.appendChild(zt2);
-  unsorted.forEach(c=>unsortedZone.appendChild(makeNoteCard(c)));
-
-  const newCard=div('card',[unsortedZone]);
-  const libCard=div('card',[
-    div('ct',['Notes Library']),
-    makeZone('important','⭐ Very Important','zone-imp'),
-    makeZone('good','📌 Good to Remember','zone-good'),
+  const filters=div('note-fields',[
+    dropdown('Filter subject',noteSubjects,noteFilters,'subject','All subjects'),
+    dropdown('Filter importance',importance,noteFilters,'category','All importance'),
+    dropdown('Filter topic',topics,noteFilters,'topic','All topics')
   ]);
-
+  const targets=div('note-targets');
+  for(const [category,label] of importance){
+    const target=div('note-zone',[label]);
+    target.ondragover=e=>{e.preventDefault();target.classList.add('drop-active')};
+    target.ondragleave=()=>target.classList.remove('drop-active');
+    target.ondrop=e=>{
+      e.preventDefault();
+      target.classList.remove('drop-active');
+      if(!NOTE_DRAG_SRC)return;
+      const {index,raw:before}=NOTE_DRAG_SRC;
+      NOTE_DRAG_SRC=null;
+      const next=cards.slice();
+      next[index]={...next[index],category};
+      if(persist(next,before))render();
+    };
+    targets.append(target);
+  }
+  const libCard=div('card',[div('ct',['Notes Library · '+visCards.length]),filters]);
+  if(visCards.length)libCard.append(targets);
+  else libCard.append(div('note-zone-empty',[cards.length?'No matching notes':'No notes yet']));
+  for(const [id,name] of noteSubjects){
+    const group=visCards.filter(c=>subjectOf(c)===id);
+    if(!group.length)continue;
+    const section=el('details','note-group',[el('summary','',[name+' · '+group.length]),...group.map(makeNoteCard)]);
+    section.open=!collapsedSubjects.has(id)||!!q||!!noteFilters.subject;
+    section.ontoggle=()=>{
+      if(!section.isConnected||q||noteFilters.subject)return;
+      if(section.open)collapsedSubjects.delete(id);else collapsedSubjects.add(id);
+    };
+    libCard.append(section);
+  }
 
   function mistakeField(label,example,value,setValue,required=false){
     const input=el('input','mistake-inp',[],{type:'text',placeholder:'e.g. '+example});
@@ -701,7 +782,7 @@ function renderNotes(){
     })
   ]):null;
 
-  return div('',[searchBar,writeCard,newCard,libCard,mlForm,mlListCard].filter(Boolean));
+  return div('',[searchBar,writeCard,libCard,mlForm,mlListCard].filter(Boolean));
 }
 
 // ── REVISION TAB ───────────────────────────────────────────────
@@ -860,7 +941,7 @@ function render(){
   const badge=gateCloud.badge();
   if(badge)root.querySelector('.nav').append(badge);
   const main=div('main');
-  if(TAB==='dashboard')main.appendChild(renderDashboard());
+  if(TAB==='dashboard')main.append(div('warn',[],{id:'db-warning',hidden:''}),renderDashboard());
   else if(TAB==='master')main.appendChild(masterPanel(false)); else if(TAB==='today')main.appendChild(renderToday());
   else if(TAB==='phases')main.appendChild(renderPhases());
   else if(TAB==='revision')main.appendChild(renderRevision());
@@ -871,6 +952,7 @@ function render(){
   else if(TAB==='resources')main.appendChild(renderResources());
   main.appendChild(renderFooter());
   root.appendChild(main);
+  if(TAB==='dashboard'||TAB==='settings')gateCloud.showUsage();
   updateFloatingTimerUI();
 }
 

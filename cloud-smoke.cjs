@@ -41,6 +41,10 @@ function setup(){
     "create function auth.jwt() returns jsonb language sql as $$select jsonb_build_object('session_id','"+session+"')$$;");
   sql(fs.readFileSync('supabase/tracker.sql','utf8').replaceAll('OWNER_UUID',owner).replace(/\r?\n\s*\r?\n/g,'\n'));
   const read={p_since:0,p_expected:null,p_changes:[]};
+  sql(fs.readFileSync('supabase/storage-usage.sql','utf8'));
+  assert.throws(()=>sql('set role anon; select public.g27_storage_bytes();'),/permission denied/);
+  assert.throws(()=>sql("set role authenticated; set request.uid='"+stranger+"'; select public.g27_storage_bytes();"),/Owner session/);
+  assert.match(sql("set role authenticated; set request.uid='"+owner+"'; select public.g27_storage_bytes() as bytes;"),/bytes = "[1-9]/);
   assert.throws(()=>rpc(read,owner,'anon'),/permission denied/);
   assert.throws(()=>rpc(read,stranger),/Owner session/);
   assert.throws(()=>history(null,owner,'anon'),/permission denied/);
@@ -100,6 +104,7 @@ async function scenarios(browser){
     return reply({user:{id:owner},access_token:'synthetic',refresh_token:'fixture',expires_in:expiring?30:3600});
    }
    assert.equal(req.headers().authorization,'Bearer synthetic');
+   if(u.pathname==='/rest/v1/rpc/g27_storage_bytes')return reply(410000000);
    if(u.pathname==='/auth/v1/logout')return reply({});
    if(u.pathname==='/rest/v1/rpc/g27_history')return reply(history(req.postDataJSON().p_revision));
    assert.equal(u.pathname,'/rest/v1/rpc/g27_exchange');
@@ -252,7 +257,8 @@ async function scenarios(browser){
   };
  }),owner);
  assert.deepEqual(await b.locator('#gate-cloud button:visible').allTextContents(),
-  ['Compare versions','Sync now','Disconnect']);
+  ['Compare versions','Sync now','Disconnect','Refresh']);
+ assert.match(await b.locator('#db-usage').innerText(),/82\.0%.*90\.0 MB left/s);
  const prior=await localCopies();
  const beforeQuota=await b.evaluate(()=>trackerBackup.snapshot());
  await a.evaluate(()=>ls('g27_history_quota',true));await sync(a);

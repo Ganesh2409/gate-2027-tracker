@@ -114,9 +114,47 @@ const gateCloud = (() => {
   };
   const id=s=>projectRef+':'+s.owner;
   let memory=null,view=null,preview=null,busy=false,timeout,failures=0;
+  const freeBytes=500000000;
+  let usage=null,readingUsage=false,usageError=false;
+  function drawUsage(){
+    const box=document.getElementById('db-usage');
+    const warning=document.getElementById('db-warning');
+    const percent=memory&&usage?usage.bytes/freeBytes*100:null;
+    if(warning){
+      warning.hidden=percent===null||percent<80;
+      warning.textContent=warning.hidden?'':'Database about '+percent.toFixed(1)+'% full · See Settings';
+    }
+    if(!box)return;
+    box.hidden=!memory;
+    box.replaceChildren();
+    if(!memory)return;
+    const refresh=action('Refresh',()=>loadUsage(true));
+    refresh.disabled=readingUsage;
+    const circle=div('usage-ring',[percent===null?'—':percent.toFixed(1)+'%']);
+    circle.style.setProperty('--used',Math.min(100,percent||0)+'%');
+    circle.style.setProperty('--tone',percent>=90?'#e44946':percent>=80?'#ee8921':percent>=60?'#d4ad12':'#239966');
+    const detail=percent===null?'':(usage.bytes/1e6).toFixed(1)+' / 500 MB · '+(Math.max(0,freeBytes-usage.bytes)/1e6).toFixed(1)+' MB left';
+    const status=readingUsage?'Checking…':usageError?(usage?'Refresh failed · last estimate':'Usage unavailable'):'';
+    box.append(circle,div('usage-caption',[el('strong','',['Database · estimate']),div('',[detail]),div('',[status]),refresh]));
+  }
+  async function loadUsage(force=false){
+    if(!memory||readingUsage||(!force&&usage&&Date.now()-usage.at<300000))return;
+    const sessionAtStart=memory;
+    readingUsage=true;drawUsage();
+    try{
+      const bytes=await request('/rest/v1/rpc/g27_storage_bytes',{},sessionAtStart.access);
+      if(!Number.isSafeInteger(bytes)||bytes<0)throw Error('Invalid size');
+      if(memory?.owner===sessionAtStart.owner)usage={bytes,at:Date.now()};
+      usageError=false;
+    }catch{usageError=true}
+    finally{readingUsage=false;drawUsage()}
+  }
   let state='Offline',message='Sign in to compare this device with your private database.';
   function status(next,detail){
     state=next;message=detail;
+    if(!memory){usage=null;usageError=false}
+    drawUsage();
+    if(!busy&&memory&&!usageError&&['dashboard','settings'].includes(TAB))loadUsage();
     const badge=document.querySelector('#sync-badge');
     if(badge){badge.textContent=state+(arrival?' · New data, reload':'');badge.title=message;}
     if(view){
@@ -361,7 +399,9 @@ const gateCloud = (() => {
     const actions=div('',[compareButton,check,signout]);
     const review=div('');
     view={status:el('p','',[],{role:'status'}),login,submit,actions,compare:compareButton,check,signout,review};
-    card.append(view.status,login,actions,review);
+    const controls=div('sync-controls',[card.firstElementChild,view.status,login,actions]);
+    const usagePanel=div('db-usage',[],{id:'db-usage',hidden:''});
+    card.append(div('sync-overview',[controls,usagePanel]),review);
     status(state,message);
     if(preview)drawPreview(preview);
     return card;
@@ -391,5 +431,9 @@ const gateCloud = (() => {
   function badge(){
     return configured?el('span','',[state+(arrival?' · New data, reload':'')],{id:'sync-badge',title:message,style:'font-size:11px;margin-left:6px'}):null;
   }
-  return {panel,changed,start,badge,writeFailed};
+  function showUsage(){
+    drawUsage();
+    if(configured&&memory)loadUsage();
+  }
+  return {panel,changed,start,badge,writeFailed,showUsage};
 })();
