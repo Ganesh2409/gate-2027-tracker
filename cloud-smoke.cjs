@@ -184,7 +184,9 @@ async function scenarios(browser){
  await a.keyboard.press('Control+b');
  await a.getByLabel('Highlight Green',{exact:true}).click();
  await a.locator('.note-save-btn').first().click();
+ await a.getByRole('button',{name:'Across devices',exact:true}).click();
  await a.locator('.note-card-body strong mark,.note-card-body mark strong').waitFor();
+ await a.getByRole('dialog').getByRole('button',{name:'Close',exact:true}).click();
  await a.locator('.tabs button').filter({hasText:'Settings'}).click();
  await a.evaluate(()=>ls('g27_topics',{x:true}));
  await wait(a,'Synced');
@@ -196,7 +198,8 @@ async function scenarios(browser){
  assert.deepEqual(await b.evaluate(()=>noteStore.read().cards[0].content),rich);
  assert.equal(beforeEdit.records.filter(([k])=>JSON.parse(k).startsWith('g27_card_v2_')).length,2);
  await a.locator('.tabs button').filter({hasText:'Notes'}).click();
- await a.locator('.note-card .note-edit').first().click();
+ await a.getByRole('button',{name:'Across devices',exact:true}).click();
+ await a.getByRole('dialog').getByRole('button',{name:'Edit',exact:true}).click();
  await a.locator('.note-title-inp').fill('Edited once');
  await a.locator('.note-save-btn').first().click();
  await a.getByText('Save Note',{exact:true}).waitFor();

@@ -79,10 +79,29 @@ const path=require('node:path');
    return performance.now()-start;
   });
   assert.equal(await page.locator('.note-card').count(),30);
+  assert.equal(await page.locator('.note-card-body').count(),0);
   await page.getByText('Show more',{exact:true}).click();
   assert.equal(await page.locator('.note-card').count(),60);
+  for(const width of [1280,390]){
+   await page.setViewportSize({width,height:680});
+   const pinned=await page.evaluate(()=>{
+    window.scrollTo(0,document.documentElement.scrollHeight);
+    const nav=document.querySelector('.nav').getBoundingClientRect();
+    const tabs=document.querySelector('.tabs');
+    const row=tabs.getBoundingClientRect();
+    return scrollY>0&&Math.abs(nav.top)<1&&Math.abs(row.top-nav.bottom)<1&&
+      row.bottom<innerHeight&&(innerWidth>600||tabs.scrollWidth>tabs.clientWidth);
+   });
+   assert.ok(pinned,'Tabs stay below the sticky header at '+width+' px');
+  }
   await search.fill('sample 123');
   assert.deepEqual(await page.locator('.note-card-title').allTextContents(),['sample 123']);
+  await page.setViewportSize({width:390,height:800});
+  assert.equal(await page.locator('.note-tile-grid').evaluate(grid=>getComputedStyle(grid).gridTemplateColumns.split(' ').length),1);
+  await page.getByRole('button',{name:'sample 123',exact:true}).click();
+  await page.getByRole('button',{name:'Delete note',exact:true}).click();
+  await page.getByText('No matching notes',{exact:true}).waitFor();
+  assert.match(messages.pop(),/Delete this note/);
   assert.deepEqual(errors,[]);
   assert.deepEqual(messages,[]);
   console.log('PASS first Daily entry, lecture limit, quota retry, overlapping notes, lazy editor and 1000 matches in',elapsed,'ms');
