@@ -75,6 +75,7 @@ async function scenarios(browser){
  const origin='https://tracker.test/';
  const provider='https://abcdefghijklmnopqrst.supabase.co';
  let lose=false,refreshes=0,blocked=false,expiring=false,calls=0,limit=false;
+ let storageBytes=410000000,storageError=false,storageReads=0;
  const all=()=>rpc({p_since:0,p_expected:null,p_changes:[]});
  const cloud=()=>new Map(all().records.map(([k,v])=>[JSON.parse(k),JSON.parse(v)]));
  const body=JSON.stringify({subjects:{},Daily:[],Mocks:[],Errors:[],extension:'z'.repeat(180000)});
@@ -104,7 +105,10 @@ async function scenarios(browser){
     return reply({user:{id:owner},access_token:'synthetic',refresh_token:'fixture',expires_in:expiring?30:3600});
    }
    assert.equal(req.headers().authorization,'Bearer synthetic');
-   if(u.pathname==='/rest/v1/rpc/g27_storage_bytes')return reply(410000000);
+   if(u.pathname==='/rest/v1/rpc/g27_storage_bytes'){
+    storageReads++;
+    return storageError?reply({},503):reply(storageBytes);
+   }
    if(u.pathname==='/auth/v1/logout')return reply({});
    if(u.pathname==='/rest/v1/rpc/g27_history')return reply(history(req.postDataJSON().p_revision));
    assert.equal(u.pathname,'/rest/v1/rpc/g27_exchange');
@@ -270,7 +274,26 @@ async function scenarios(browser){
  assert.equal(await a.getByLabel('Header and footer').inputValue(),'Remote title');
  console.log('PASS stale settings after incoming sync, re-render, phase editor, second tab and reload');
  assert.equal(await b.locator('.usage-ring').innerText(),'82.0%');
- assert.equal(await b.locator('#db-usage button').innerText(),'410.0 / 500 MB');
+ const usage=b.locator('#db-usage');
+ const refreshUsage=usage.getByRole('button',{name:'Refresh database usage'});
+ const amount=usage.locator('.usage-amount');
+ assert.equal(await amount.innerText(),'410.0 / 500 MB');
+ const priorReads=storageReads;
+ storageBytes=412000000;
+ await refreshUsage.click();
+ await usage.getByText('412.0 / 500 MB',{exact:true}).waitFor();
+ assert.equal(storageReads,priorReads+1);
+ assert.equal(await usage.locator('.usage-ring').innerText(),'82.4%');
+ storageError=true;
+ await refreshUsage.click();
+ await usage.getByText('Refresh failed',{exact:true}).waitFor();
+ assert.equal(await amount.innerText(),'412.0 / 500 MB');
+ storageError=false;
+ storageBytes=409000000;
+ await refreshUsage.click();
+ await usage.getByText('409.0 / 500 MB',{exact:true}).waitFor();
+ await usage.getByText('Refresh failed',{exact:true}).waitFor({state:'hidden'});
+ console.log('PASS manual database usage refresh, retained reading on error and retry');
  assert.deepEqual(history(),[]);
  // Trigger two incoming writes, fail the second, and check reverse rollback.
  await a.evaluate(()=>{ls('g27_test_x',1);ls('g27_test_y',2)});

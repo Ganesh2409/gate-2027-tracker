@@ -114,17 +114,17 @@ const gateCloud = (() => {
     }
     if(!box)return;
     box.hidden=!memory;
-    box.replaceChildren();
-    if(!memory)return;
-    const refresh=action('Refresh',()=>loadUsage(true));
+    const refresh=box.querySelector('button');
+    const circle=box.querySelector('.usage-ring');
+    const amount=box.querySelector('.usage-amount');
+    const error=box.querySelector('.usage-error');
     refresh.disabled=readingUsage;
-    const circle=div('usage-ring',[percent===null?'—':percent.toFixed(1)+'%']);
+    refresh.textContent=readingUsage?'Refreshing…':'Refresh';
+    circle.textContent=percent===null?'—':percent.toFixed(1)+'%';
     circle.style.setProperty('--used',Math.min(100,percent||0)+'%');
     circle.style.setProperty('--tone',percent>=90?'#e44946':percent>=80?'#ee8921':percent>=60?'#d4ad12':'#239966');
-    refresh.textContent=percent===null?(readingUsage?'Checking…':'Retry'):(usage.bytes/1e6).toFixed(1)+' / 500 MB';
-    refresh.title=usageError?'Refresh failed. Retry':'Estimated PostgreSQL usage. Click to refresh';
-    refresh.setAttribute('aria-label','Refresh database usage');
-    box.append(circle,refresh);
+    amount.textContent=percent===null?'— / 500 MB':(usage.bytes/1e6).toFixed(1)+' / 500 MB';
+    error.textContent=usageError&&!readingUsage?'Refresh failed':'';
   }
   async function loadUsage(force=false){
     if(!memory||readingUsage||(!force&&usage&&Date.now()-usage.at<300000))return;
@@ -418,7 +418,16 @@ const gateCloud = (() => {
     const review=div('');
     view={status:el('p','',[],{role:'status'}),login,submit,actions,compare:compareButton,check,signout,review};
     const controls=div('sync-controls',[card.firstElementChild,view.status,login,actions]);
-    const usagePanel=div('db-usage',[],{id:'db-usage',hidden:''});
+    const refreshUsage=action('Refresh',()=>loadUsage(true));
+    refreshUsage.setAttribute('aria-label','Refresh database usage');
+    const usagePanel=div('db-usage',[
+      div('usage-ring',[],{'aria-hidden':'true'}),
+      div('usage-details',[
+        div('usage-amount',[],{role:'status'}),
+        refreshUsage,
+        div('usage-error',[],{role:'status'})
+      ])
+    ],{id:'db-usage',hidden:''});
     card.append(div('sync-overview',[controls,usagePanel]),review);
     status(state,message);
     if(preview)drawPreview(preview);
@@ -452,7 +461,7 @@ const gateCloud = (() => {
   }
   function showUsage(){
     drawUsage();
-    if(configured&&memory)loadUsage();
+    if(configured&&memory&&!usageError)loadUsage();
   }
   return {panel,changed,start,badge,writeFailed,showUsage};
 })();

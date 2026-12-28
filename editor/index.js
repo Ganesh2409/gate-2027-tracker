@@ -1,14 +1,15 @@
-import {Editor,Extension,getSchema} from '@tiptap/core';
+import {Editor,Extension,Node,getSchema} from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import {TextStyle,FontFamily,FontSize,Color} from '@tiptap/extension-text-style';
 import {TaskList,TaskItem} from '@tiptap/extension-list';
 import TextAlign from '@tiptap/extension-text-align';
 import Highlight from '@tiptap/extension-highlight';
-import {DOMSerializer} from '@tiptap/pm/model';
+import {DOMParser as ProseMirrorDOMParser,DOMSerializer} from '@tiptap/pm/model';
 import DOMPurify from 'dompurify';
+import {captureMath,markdownHTML,markdownFromCodeHTML,mathDOM,mathText,renderLatexText,validMath} from './clipboard.js';
 
 const fonts=['Sora','Arial','Georgia','Times New Roman','Verdana','Courier New','monospace'];
-const markers={Yellow:'#ffeb78',Green:'#95e5aa',Blue:'#96ceff',Pink:'#ffaacb',Orange:'#ffbc76'};
+const markers={Green:'#e0f5e5',Pink:'#fbe2ed'};
 const blocks=['heading','paragraph'];
 const validColor=value=>typeof value==='string' && /^(#[\da-f]{3,8}|rgba?\([\d ,.]+\)|[a-z]{1,24})$/i.test(value)&&CSS.supports('color',value);
 function safeURL(value){
@@ -26,10 +27,60 @@ const layout=Extension.create({
       renderHTML:a=>a.spacing?{style:'line-height:'+a.spacing}:{}}
   }}]}
 });
+const validFractionPart=value=>typeof value==='string'&&value.trim().length>0&&value.length<=240;
+const fraction=Node.create({
+  name:'fraction',
+  group:'inline',
+  inline:true,
+  atom:true,
+  addAttributes(){
+    return {numerator:{default:''},denominator:{default:''}};
+  },
+  parseHTML(){
+    return [{tag:'span[data-numerator][data-denominator]',getAttrs(element){
+      const {numerator,denominator}=element.dataset;
+      return validFractionPart(numerator)&&validFractionPart(denominator)?{numerator,denominator}:false;
+    }}];
+  },
+  renderHTML({node}){
+    const {numerator,denominator}=node.attrs;
+    return ['span',{
+      class:'note-fraction','data-numerator':numerator,'data-denominator':denominator,
+      role:'math','aria-label':numerator+' over '+denominator
+    },['span',numerator],['span',denominator]];
+  },
+  renderText:({node})=>node.attrs.numerator+'/'+node.attrs.denominator
+});
+function decodeMath(value){
+  if(typeof value!=='string'||value.length>16000)return null;
+  try{
+    const tree=JSON.parse(value);
+    return tree?.[0]==='math'&&validMath(tree)?tree:null;
+  }catch{return null}
+}
+const noteMath=Node.create({
+  name:'noteMath',
+  group:'inline',
+  inline:true,
+  atom:true,
+  addAttributes(){return {tree:{default:''},display:{default:false}};},
+  parseHTML(){
+    return [{tag:'span[data-note-math]',getAttrs(element){
+      const tree=element.dataset.noteMath;
+      return decodeMath(tree)?{tree,display:element.dataset.displayMath==='true'}:false;
+    }}];
+  },
+  renderHTML({node}){
+    const {tree,display}=node.attrs,parsed=decodeMath(tree);
+    return ['span',{class:'note-math','data-note-math':tree,'data-display-math':String(display)},
+      parsed?mathDOM(parsed,display):'Unsupported formula'];
+  },
+  renderText:({node})=>mathText(decodeMath(node.attrs.tree)||'')
+});
 const extensions=[
   StarterKit.configure({heading:{levels:[1,2,3]},link:{openOnClick:false,autolink:false,isAllowedUri:safeURL}}),
   TextStyle,FontFamily,FontSize,Color,Highlight.configure({multicolor:true}),
-  TextAlign.configure({types:blocks}),TaskList,TaskItem.configure({nested:true}),layout
+  TextAlign.configure({types:blocks}),TaskList,TaskItem.configure({nested:true}),layout,fraction,noteMath
 ];
 const schema=getSchema(extensions);
 function checked(doc){
@@ -37,6 +88,10 @@ function checked(doc){
   if(node.type!==schema.topNodeType)throw Error('Invalid document');
   node.check();
   node.descendants(n=>{
+    if(n.type.name==='fraction'&&(!validFractionPart(n.attrs.numerator)||!validFractionPart(n.attrs.denominator)))
+      throw Error('Invalid fraction');
+    if(n.type.name==='noteMath'&&(!decodeMath(n.attrs.tree)||typeof n.attrs.display!=='boolean'))
+      throw Error('Invalid formula');
     for(const {type,attrs} of [n,...n.marks]){
       for(const [key,value] of Object.entries(attrs)){
         if(value==null)continue;
@@ -59,7 +114,11 @@ function plain(text){
 }
 export function text(value){
   if(value?.type!=='doc')return value==null?'':typeof value==='string'?value:JSON.stringify(value);
-  try{const node=checked(value);return node.textBetween(0,node.content.size,'\n')}
+  try{
+    const node=checked(value);
+    return node.textBetween(0,node.content.size,'\n',leaf=>leaf.type.name==='fraction'?
+      leaf.attrs.numerator+'/'+leaf.attrs.denominator:leaf.type.spec.leafText?.(leaf)||'');
+  }
   catch{return 'Unsupported formatted note'}
 }
 export function display(element,value){
@@ -75,9 +134,10 @@ export function display(element,value){
   }catch{element.textContent='Unsupported formatted note'}
 }
 function paste(html){
-  const fragment=DOMPurify.sanitize(html,{RETURN_DOM_FRAGMENT:true,
+  const fragment=DOMPurify.sanitize(captureMath(html),{RETURN_DOM_FRAGMENT:true,
     ALLOWED_TAGS:'p div span br b strong i em u s strike del mark a h1 h2 h3 ul ol li label input hr pre code blockquote'.split(' '),
-    ALLOWED_ATTR:['style','href','type','checked','start','data-type','data-checked','data-indent','data-color'],
+    ALLOWED_ATTR:['style','href','type','checked','start','data-type','data-checked','data-indent','data-color',
+      'data-numerator','data-denominator','data-note-math','data-display-math'],
     ALLOW_DATA_ATTR:false});
   for(const element of fragment.querySelectorAll('*')){
     if(element.hasAttribute('href')&&!safeURL(element.getAttribute('href')))element.removeAttribute('href');
@@ -93,6 +153,7 @@ function paste(html){
       mark.append(...element.childNodes);element.append(mark);
     }
   }
+  renderLatexText(fragment);
   const wrapper=document.createElement('div');wrapper.append(fragment);return wrapper.innerHTML;
 }
 
@@ -107,7 +168,15 @@ export function mount(value,onChange,onSave){
   const update=()=>refresh.forEach(fn=>fn());
   const editor=new Editor({element:area,extensions,content:value?.type==='doc'?checked(value).toJSON():plain(text(value)),
     editorProps:{attributes:{class:'rich-body','aria-label':'Note content',role:'textbox','aria-multiline':'true'},
-      transformPastedHTML:paste,
+      transformPastedHTML:html=>paste(markdownFromCodeHTML(html)??html),
+      clipboardTextParser(text,context,plainText,view){
+        if(plainText&&view.shiftKey)return null;
+        const html=markdownHTML(text);
+        if(!html)return null;
+        const template=document.createElement('template');
+        template.innerHTML=paste(html);
+        return ProseMirrorDOMParser.fromSchema(view.state.schema).parseSlice(template.content,{context});
+      },
       handleKeyDown(_,event){
         if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();active.save();return true}
         return false;
@@ -173,6 +242,20 @@ export function mount(value,onChange,onSave){
   });
   menu('Spacing',['1','1.15','1.5','2','2.5','3'],v=>blockStyle(()=>({spacing:v})),()=>block().spacing);
   button('Insert divider','━',()=>run(c=>c.setHorizontalRule()));
+  function editFraction(){
+    const {selection,doc}=editor.state;
+    const selected=selection.node?.type.name==='fraction'?selection.node.attrs:null;
+    const text=doc.textBetween(selection.from,selection.to);
+    const slash=text.lastIndexOf('/');
+    const numerator=prompt('Fraction numerator',selected?.numerator??(slash>0?text.slice(0,slash):text));
+    if(numerator===null)return;
+    const denominator=prompt('Fraction denominator',selected?.denominator??(slash>0?text.slice(slash+1):''));
+    if(denominator===null)return;
+    if(!validFractionPart(numerator)||!validFractionPart(denominator))
+      return alert('Enter 1–240 characters for each part of the fraction.');
+    run(c=>c.insertContent({type:'fraction',attrs:{numerator:numerator.trim(),denominator:denominator.trim()}}));
+  }
+  button('Insert or edit fraction','⅟',editFraction);
   button('Link (Ctrl+K)','🔗',()=>{
     const href=prompt('HTTP or HTTPS link. Leave blank to remove.',editor.getAttributes('link').href||'');
     if(href===null)return;
