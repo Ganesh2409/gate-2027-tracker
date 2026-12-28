@@ -733,18 +733,20 @@ function renderNotes(){
     const level=categoryOf(card);
     const body=div('note-card-body');
     if(card.content)richNotes.display(body,card.content);
+    const content=div('note-reader-content',[
+      div('note-tags',[el('span','',[noteSubjects.get(subjectOf(card))]),
+        el('span',level,[importance.get(level)]),...topicsOf(card).map(t=>el('span','',[t]))]),
+      body
+    ],{tabindex:'0',role:'region','aria-label':'Note content'});
     reader.replaceChildren(
       div('note-reader-heading',[
         el('h2','',[noteText(card.title)||'Untitled'],{id:'note-reader-title'}),
         close
       ]),
-      div('note-tags',[el('span','',[noteSubjects.get(subjectOf(card))]),
-        el('span',level,[importance.get(level)]),...topicsOf(card).map(t=>el('span','',[t]))]),
-      body,
+      content,
       div('note-reader-actions',[div('note-card-date',[card.date?fmtDate(card.date):'']),edit,del])
     );
     reader.showModal();
-    reader.scrollTop=0;
   }
   function makeNoteCard(card){
     const index=indexes.get(card);

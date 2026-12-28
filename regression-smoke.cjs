@@ -66,7 +66,7 @@ const path=require('node:path');
   await page.evaluate(async()=>{
    const before=trackerBackup.snapshot(),after=new Map(before);
    for(let i=0;i<1000;i++)after.set('g27_card_v2_'+crypto.randomUUID(),JSON.stringify({
-    order:i,note:{id:'n'+i,title:'sample '+i,content:'text',category:'good',date:todayKey()}
+    order:i,note:{id:'n'+i,title:'sample '+i,content:i===123?'A line of the note.\n'.repeat(70):'text',category:'good',date:todayKey()}
    }));
    await noteStore.replace(before,[...after]);
    TAB='notes';render();
@@ -93,12 +93,32 @@ const path=require('node:path');
       row.bottom<innerHeight&&(innerWidth>600||tabs.scrollWidth>tabs.clientWidth);
    });
    assert.ok(pinned,'Tabs stay below the sticky header at '+width+' px');
+   assert.equal(await page.locator('.note-tile-grid').evaluate(grid=>getComputedStyle(grid).gridTemplateColumns.split(' ').length),1);
   }
   await search.fill('sample 123');
   assert.deepEqual(await page.locator('.note-card-title').allTextContents(),['sample 123']);
-  await page.setViewportSize({width:390,height:800});
-  assert.equal(await page.locator('.note-tile-grid').evaluate(grid=>getComputedStyle(grid).gridTemplateColumns.split(' ').length),1);
-  await page.getByRole('button',{name:'sample 123',exact:true}).click();
+  const tile=page.getByRole('button',{name:'sample 123',exact:true});
+  const reader=page.getByRole('dialog');
+  for(const width of [1280,390]){
+   await page.setViewportSize({width,height:680});
+   await tile.click();
+   const centered=await reader.evaluate(dialog=>{
+    const rect=dialog.getBoundingClientRect();
+    const {clientWidth,clientHeight}=document.documentElement;
+    return Math.abs(rect.left+rect.width/2-clientWidth/2)<1&&
+      Math.abs(rect.top+rect.height/2-clientHeight/2)<1&&
+      Math.abs(rect.width-Math.min(520,clientWidth-28))<1;
+   });
+   assert.ok(centered,'Compact reader centered at '+width+' px');
+   assert.ok(await reader.getByRole('region',{name:'Note content'}).evaluate(content=>{
+    const pageTop=scrollY;
+    content.scrollTop=200;
+    return content.scrollTop>0&&pageTop===scrollY;
+   }));
+   await page.keyboard.press('Escape');
+   assert.ok(await tile.evaluate(button=>button===document.activeElement));
+  }
+  await tile.click();
   await page.getByRole('button',{name:'Delete note',exact:true}).click();
   await page.getByText('No matching notes',{exact:true}).waitFor();
   assert.match(messages.pop(),/Delete this note/);
