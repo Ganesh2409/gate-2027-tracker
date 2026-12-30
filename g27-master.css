@@ -60,6 +60,20 @@ button.note-card:hover{border-color:var(--acc)}
 .note-card-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .note-chevron{color:var(--acc);font-size:18px;line-height:1}
 .note-group > .note-edit{margin:0 10px 10px}
+.note-review h3{font-size:14px;margin:12px 0}
+.note-review-table{overflow-x:auto}
+.note-review-table table{width:100%;min-width:460px;border-collapse:collapse;font-size:12px}
+.note-review-table th,.note-review-table td{padding:9px;text-align:left;vertical-align:top;border-bottom:1px solid var(--br2)}
+.note-review-table th[scope="row"]{width:32%;overflow-wrap:anywhere}
+.note-review-table th[scope="row"] button{text-align:left;font-weight:600}
+.note-review-table td time{white-space:nowrap}
+.note-review-table button.cal-icon-btn{margin-top:5px}
+.completed-revision.cal-rev-label{color:var(--suc)}
+.cal-day{display:flex;flex-direction:column}
+.cal-day-select{flex:1;width:100%;min-width:0;text-align:left;color:inherit;font:inherit;background:none;border:0;cursor:pointer}
+.cal-day-more{align-self:start;margin-top:4px;padding:2px 3px;color:var(--acc2);background:none;border:0;font:inherit;font-size:11px;cursor:pointer;text-align:left}
+.cal-day-more:hover{text-decoration:underline}
+#calendar-revision-reminders{scroll-margin-top:190px}
 .note-reader{
   position:fixed;inset:0;margin:auto;
   width:min(520px,calc(100% - 28px));max-width:none;height:fit-content;max-height:min(480px,80dvh);

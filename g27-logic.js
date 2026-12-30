@@ -64,34 +64,120 @@ function chooseTimerMode(mode){
 }
 
 // ── REVISION REMINDERS ────────────────────────────────────────
+const revisionHistoryKey='g27_revision_history_v1';
+const topicRevisionStores={auto:'g27_revs',manual:'g27_rev_manual'};
+function validStudyDate(value){
+  return typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&dateKey(new Date(value+'T12:00:00'))===value;
+}
+function studyDatePlus(date,days){
+  const day=new Date(date+'T12:00:00');
+  day.setDate(day.getDate()+days);
+  return dateKey(day);
+}
+function revisionToken(plan,day){return JSON.stringify([plan.kind,plan.key,plan.base,day])}
+function revisionLedger(){return Object.values(lg(revisionHistoryKey)||{}).filter(event=>
+  event&&validStudyDate(event.completedOn)&&REV_DAYS.includes(event.day)&&typeof event.topic==='string'&&typeof event.subj==='string'
+)}
+function revisionPlans(source=null){
+  const plans=[];
+  const history=lg(revisionHistoryKey)||{};
+  const topics=new Map();
+  for(const [kind,store] of Object.entries(topicRevisionStores)){
+    for(const [key,record] of Object.entries(lg(store)||{})){
+      const base=record?.[kind==='auto'?'scheduledOn':'learnedOn'];
+      const split=key.indexOf('::');
+      if(split<1||!validStudyDate(base))continue;
+      const token=JSON.stringify([key,base]);
+      if(!topics.has(token)){
+        const plan={kind:'topic',key,base,subj:key.slice(0,split),topic:key.slice(split+2),records:[]};
+        topics.set(token,plan);plans.push(plan);
+      }
+      topics.get(token).records.push({kind,record});
+    }
+  }
+  source?.cards.forEach((card,index)=>{
+    if(!card||!validStudyDate(card.date))return;
+    const key=source.rows[index]?.key||source.keys[index-source.rows.length];
+    plans.push({kind:'note',key,base:card.date,subj:typeof card.subject==='string'?card.subject:'general',
+      topic:typeof card.title==='string'&&card.title.trim()?card.title:'Untitled',card,index,records:[]});
+  });
+  for(const plan of plans)plan.steps=REV_DAYS.map(day=>{
+    const logged=history[revisionToken(plan,day)];
+    const doneRecords=plan.records.filter(({record})=>record.done?.[day]);
+    const dated=doneRecords.map(({record})=>record.results?.[day]).find(result=>validStudyDate(result?.completedOn));
+    const result=validStudyDate(logged?.completedOn)?logged:dated;
+    return {day,dueDate:studyDatePlus(plan.base,reviewOffset(day)),done:!!result||doneRecords.length>0,result};
+  });
+  return plans;
+}
+function readNotesForRevision(){
+  if(!noteStore.loaded)return null;
+  try{return noteStore.read()}catch{return null}
+}
+function writeRevisionPatch(build){
+  try{
+    const before=trackerBackup.snapshot(true),target=new Map(before);
+    const get=key=>{
+      const value=target.has(key)?JSON.parse(target.get(key)):{};
+      if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid revision records');
+      return value;
+    };
+    const patch=build(get);
+    if(!patch)return false;
+    for(const [key,value] of Object.entries(patch))target.set(key,JSON.stringify(value));
+    trackerBackup.replace(before,[...target],[],true);
+    for(const key of Object.keys(patch))gateCloud.changed(key);
+    return true;
+  }catch(error){alert('Revision change could not be saved. '+error.message);return false}
+}
+function markRevisionStep(plan,day,done=true,details={}){
+  if(!plan||!REV_DAYS.includes(day))return false;
+  return writeRevisionPatch(get=>{
+    const current=revisionPlans(plan.kind==='note'?readNotesForRevision():null)
+      .find(entry=>revisionToken(entry,day)===revisionToken(plan,day));
+    if(!current||current.steps.find(step=>step.day===day).done===done)return false;
+    const history=get(revisionHistoryKey),token=revisionToken(current,day);
+    const result={kind:current.kind,key:current.key,base:current.base,topic:current.topic,subj:current.subj,day,
+      dueDate:studyDatePlus(current.base,reviewOffset(day)),completedOn:todayKey(),...details};
+    if(done)history[token]=result;else delete history[token];
+    const patch={[revisionHistoryKey]:history};
+    for(const {kind} of current.records){
+      const store=topicRevisionStores[kind],records=get(store),record=records[current.key];
+      record.done={...record.done,[day]:done};
+      record.results={...record.results};
+      if(done)record.results[day]={...record.results[day],completedOn:result.completedOn,...details};
+      else delete record.results[day];
+      patch[store]=records;
+    }
+    return patch;
+  });
+}
+function topicRevisionPlan(kind,key){
+  return revisionPlans().find(plan=>plan.key===key&&plan.records.some(ref=>ref.kind===kind));
+}
+function removeManualRevision(key){
+  return writeRevisionPatch(get=>{
+    const manual=get(topicRevisionStores.manual);
+    if(!Object.hasOwn(manual,key))return false;
+    const plan=topicRevisionPlan('manual',key);
+    const history=get(revisionHistoryKey);
+    let archived=false;
+    for(const step of plan?.steps||[]){
+      const token=revisionToken(plan,step.day);
+      if(step.result&&!history[token]){
+        history[token]={...step.result,kind:plan.kind,key,base:plan.base,day:step.day,topic:plan.topic,subj:plan.subj};
+        archived=true;
+      }
+    }
+    delete manual[key];
+    return {[topicRevisionStores.manual]:manual,...(archived?{[revisionHistoryKey]:history}:{})};
+  });
+}
 function revSchedule(subjId,topicName){
   const data=lg('g27_revs')||{};
   const k=subjId+'::'+topicName;
   if(data[k])return;
   data[k]={scheduledOn:todayKey(),done:{}};
-  ls('g27_revs',data);
-}
-function revGetDueToday(){
-  const data=lg('g27_revs')||{};
-  const today=todayKey();
-  const due=[];
-  Object.entries(data).forEach(([k,item])=>{
-    const base=new Date(item.scheduledOn+'T12:00:00');
-    REV_DAYS.forEach(d=>{
-      const due_date=new Date(base);due_date.setDate(base.getDate()+reviewOffset(d));
-      const dk=dateKey(due_date);
-      if(dk===today&&!item.done[d]){
-        const parts=k.split('::');
-        due.push({key:k,subj:parts[0],topic:parts[1],day:d,doneKey:d});
-      }
-    });
-  });
-  return due;
-}
-function revMarkDone(topicKey,dayNum){
-  const data=lg('g27_revs')||{};
-  if(!data[topicKey])return;
-  data[topicKey].done[dayNum]=true;
   ls('g27_revs',data);
 }
 function revGetHighlighted(){
@@ -107,25 +193,6 @@ function revGetHighlighted(){
     });
   });
   return highlighted;
-}
-
-// ── MANUAL REVISION SYSTEM ───────────────────────────────────
-function getRevDueToday_manual(){
-  const data=lg('g27_rev_manual')||{};
-  const today=todayKey();
-  const due=[];
-  Object.entries(data).forEach(([k,item])=>{
-    const base=new Date(item.learnedOn+'T12:00:00');
-    REV_DAYS.forEach(d=>{
-      const dd=new Date(base);dd.setDate(base.getDate()+reviewOffset(d));
-      const dk=dateKey(dd);
-      if(dk===today&&!(item.done&&item.done[d])){
-        const parts=k.split('::');
-        due.push({key:k,subj:parts[0],topic:parts[1],day:d});
-      }
-    });
-  });
-  return due;
 }
 
 // ── NOTIFICATIONS ─────────────────────────────────────────────
@@ -160,7 +227,17 @@ function daysLeft(){return Math.floor(examRemaining()/86400000)}
 function daysElapsed(){return Math.max(0,calendarDistance(trackingStart(),todayKey()))}
 function fmtSecs(s){const h=Math.floor(s/3600),m=Math.floor((s%3600)/60),sc=s%60;return(h>0?String(h).padStart(2,'0')+':':'')+String(m).padStart(2,'0')+':'+String(sc).padStart(2,'0')}
 function fmtDate(k){try{const[y,mo,d]=k.split('-');return new Date(+y,+mo-1,+d).toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})}catch{return k}}
-function getStreak(){let s=0;const d=new Date();const std=lg('g27_studied')||{};for(let i=0;i<365;i++){const k=dateKey(new Date(d));if(hasStudyOn(k))s++;else if(i>0)break;d.setDate(d.getDate()-1);}return s}
+function getStreak(){
+  let count=0;
+  const date=new Date(),revisedDays=new Set(revisionLedger().map(event=>event.completedOn));
+  for(let i=0;i<365;i++){
+    const key=dateKey(date);
+    if(revisedDays.has(key)||hasStudyOn(key))count++;
+    else if(i>0)break;
+    date.setDate(date.getDate()-1);
+  }
+  return count;
+}
 
 // ── STATE ─────────────────────────────────────────────────────
 let TAB=lg('g27_tab')||'dashboard'; if(TAB==='tests') TAB='dashboard';
@@ -175,7 +252,6 @@ let NOTE_SAVED=false;
 let NOTE_TITLE='';
 let NOTE_CONTENT='';
 let NOTE_DRAG_SRC=null;
-let ML_SUBJ='',ML_MISTAKE='',ML_REASON='',ML_FIX='';
 let NOTE_SEARCH='';
 let DRAG_SRC=null;
 let CUSTOM_INPUT='';
@@ -198,7 +274,6 @@ function ensureDailyRollover(){
   DRAG_SRC=null;
   NOTE_DRAG_SRC=null;
   SUBJECT_DRAG=null;
-  ML_SUBJ='';ML_MISTAKE='';ML_REASON='';ML_FIX='';
   NOTE_SEARCH='';
   PYQ_SCORE='';
   return true;
@@ -471,9 +546,21 @@ function resetTodayData(){
  render();
 }
 function getMissedDppActions(){const topics=lg('g27_topics')||{};const dpps=lg('g27_dpps')||{};const now=new Date();now.setHours(23,59,59,999);const actions=[];PHASES.forEach(ph=>{if(ph.start>now)return;getPhaseSubjects(ph).forEach(s=>s.topics.forEach(tp=>{const tk=s.id+'::'+tp.n,dk=s.id+'::dpp::'+tp.n;if(topics[tk]&&!dpps[dk])actions.push({type:'DPP',text:tp.n+' ('+subjectShortName(s.name).split(' ')[0]+')',key:dk,kind:'dpp'});}));});return actions;}
-function getRevisionActions(){const actions=[];getRevDueToday_manual().forEach(r=>actions.push({type:'REVISION',text:r.topic+' ('+r.subj.toUpperCase()+') — Day '+reviewOffset(r.day),key:r.key,day:r.day,kind:'manualRev'}));revGetDueToday().forEach(r=>actions.push({type:'REVISION',text:r.topic+' ('+r.subj.toUpperCase()+') — Day '+reviewOffset(r.day),key:r.key,day:r.day,kind:'autoRev'}));return actions;}
+function getRevisionActions(){
+  const today=todayKey();
+  return revisionPlans().flatMap(plan=>plan.steps.filter(step=>!step.done&&step.dueDate===today).map(step=>({
+    type:'REVISION',kind:'revision',plan,day:step.day,
+    text:plan.topic+' ('+plan.subj.toUpperCase()+') — Day '+reviewOffset(step.day)
+  })));
+}
 function getAllNextActions(){return [...getRevisionActions(),...getMissedDppActions()];}
-function completeNextAction(action){if(!action)return;if(action.kind==='dpp'){const d=lg('g27_dpps')||{};d[action.key]=true;ls('g27_dpps',d);}else if(action.kind==='manualRev'){const md=lg('g27_rev_manual')||{};if(md[action.key]){md[action.key].done=md[action.key].done||{};md[action.key].done[action.day]=true;ls('g27_rev_manual',md);}}else if(action.kind==='autoRev'){revMarkDone(action.key,action.day);}markStudiedToday();}
+function completeNextAction(action){
+  if(action?.kind==='revision')return markRevisionStep(action.plan,action.day);
+  if(action?.kind==='dpp'){
+    const data=lg('g27_dpps')||{};
+    data[action.key]=true;ls('g27_dpps',data);markStudiedToday();
+  }
+}
 function studyMode(){const d=daysLeft();if(d>=180)return{mode:'Krishna Kala',emoji:'🕰️',color:'var(--suc)',meaning:'Time for guidance, learning and building clarity'};if(d>=75)return{mode:'Arjuna Tapasya',emoji:'🏹',color:'var(--acc)',meaning:'Time for focused practice, discipline and precision'};return{mode:'Kurukshetra Sankalpa',emoji:'⚔️',color:'var(--dan)',meaning:'Time for final battle, revision and fearless execution'};}
 function marksCoverage(){let cov=0;const weights=SUBJECT_WEIGHTS;PHASES.forEach(ph=>getPhaseSubjects(ph).forEach(s=>{const w=weights[s.id];if(!w)return;const pct=subPct(s);cov+=w*(pct/100);}));return Math.round(cov)}
 function forgottenTopics(){const lt=lg('g27_subj_last_touch')||{};return REV_SUBJECTS_LIST.filter(s=>lt[s.id]&&daysSince(lt[s.id])>(prefs.idle||10)).map(s=>({name:s.name.split(' ')[0],days:daysSince(lt[s.id])})).sort((a,b)=>b.days-a.days);}

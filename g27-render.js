@@ -66,7 +66,6 @@ function renderTiles(){
   const done=lg('g27_tile_done_'+td)||{};
   const order=lg('g27_tile_order')||CORE_TILES.map(t=>t.id);
   const custom=lg('g27_custom_'+td)||[];
-  const revDue=revGetDueToday();
 
   const allTiles=[
     ...order.map(id=>CORE_TILES.find(t=>t.id===id)).filter(Boolean),
@@ -74,10 +73,10 @@ function renderTiles(){
     ...custom.map(c=>({id:c.id,label:c.label,desc:'',tag:'custom',isCustom:true})),
   ];
 
-  const revTiles=[
-    ...revDue.map(r=>({id:'rev_'+r.key+'_'+r.day,label:'Revise: '+r.topic,desc:'Day '+reviewOffset(r.day)+' reminder — quick review, '+(prefs.practice||5)+' PYQs on this topic',tag:'rev',isRev:true,revKey:r.key,revDay:r.day})),
-    ...getRevDueToday_manual().map(r=>({id:'mrev_'+r.key+'_'+r.day,label:'Revise: '+r.topic,desc:'Day '+reviewOffset(r.day)+' spaced rep — quick review + '+(prefs.practice||5)+' PYQs on this topic',tag:'rev',isRev:true,revKey:r.key,revDay:r.day,isManual:true})),
-  ];
+  const revTiles=getRevisionActions().map(action=>({
+    id:'revision_'+revisionToken(action.plan,action.day),label:'Revise: '+action.plan.topic,
+    desc:'Day '+reviewOffset(action.day)+' · Quick review + '+(prefs.practice||5)+' PYQs',action
+  }));
 
   const list=div('tile-list');
 
@@ -86,9 +85,7 @@ function renderTiles(){
     const row=div('tile rev-tile'+(isDone?' done-tile':''));
     const top=div('tile-top',[
       chk(isDone,()=>{
-        const d=lg('g27_tile_done_'+td)||{};d[tile.id]=!d[tile.id];ls('g27_tile_done_'+td,d);
-        if(tile.isManual){const md=lg('g27_rev_manual')||{};if(md[tile.revKey]){md[tile.revKey].done=md[tile.revKey].done||{};md[tile.revKey].done[tile.revDay]=true;ls('g27_rev_manual',md);}}
-        else revMarkDone(tile.revKey,tile.revDay);
+        completeNextAction(tile.action);
         render();
       }),
       (() => {const l=div('tile-label');l.textContent=tile.label;const tg=document.createElement('span');tg.className='tile-tag t-rev';tg.textContent='revise';l.appendChild(tg);return l})(),
@@ -187,7 +184,7 @@ function calLogs(){return lg('g27_calendar_logs')||{};}
 function calSaveEvents(v){ls('g27_calendar_events',v);}
 function calEsc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function calSubjects(){const out=[];const seen=new Set();PHASES.forEach(p=>p.subjects.forEach(s=>{if(!seen.has(s.id)){seen.add(s.id);out.push({id:s.id,name:s.name});}}));return out;}
-function calSubjectName(id){return calSubjects().find(s=>s.id===id)?.name||id||'Study';}
+function calSubjectName(id){return id==='general'?'General':calSubjects().find(s=>s.id===id)?.name||id||'Study';}
 function calInput(label,type,name,value='',options){
   const wrap=div('cal-field');const lab=el('label','',[label]);
   let input;
@@ -199,7 +196,9 @@ function calInput(label,type,name,value='',options){
 }
 function calStudySummary(k){
   const logs=calLogs()[k]||[];const mins=Math.floor((lg('g27_total_'+k)||0)/60);const wins=lg('g27_win_'+k)||{};const tiles=Object.values(lg('g27_tile_done_'+k)||{}).filter(Boolean).length;
-  return {logs,mins,wins,tiles,has:dailyActivity(k).length>0||mins>0||Object.values(wins).some(Boolean)||tiles>0||logs.length>0||!!(lg('g27_studied')||{})[k]};
+  const note=lg('g27_note_'+k);
+  const dailyNote=typeof note==='string'?note:'';
+  return {logs,mins,wins,tiles,dailyNote,has:!!dailyNote||dailyActivity(k).length>0||mins>0||Object.values(wins).some(Boolean)||tiles>0||logs.length>0||!!(lg('g27_studied')||{})[k]};
 }
 function calMarkEvent(id){const ev=calEvents();const item=ev.find(e=>e.id===id);if(item){item.done=!item.done;calSaveEvents(ev);render();}}
 function calDeleteEvent(id){calSaveEvents(calEvents().filter(e=>e.id!==id));render();}
@@ -215,49 +214,75 @@ function renderUpcomingCalendar(){
   else next.forEach(e=>{const row=calEventRow(e);const meta=row.querySelector('.cal-item-meta');if(meta)meta.textContent=fmtDate(e.date)+(e.time?' · '+e.time:'')+' · '+(e.type||'Task');card.appendChild(row);});
   card.appendChild(btn('btn btn-gh','Open Calendar →',()=>{TAB='calendar';ls('g27_tab',TAB);render();}));return card;
 }
-function calRevisionItemsForDate(dateStr){
-  const out=[]; const auto=lg('g27_revs')||{}; const manual=lg('g27_rev_manual')||{}; const today=todayKey();
-  function addSet(source,baseField,kind){
-    Object.entries(source).forEach(([key,item])=>{
-      const baseStr=item&&item[baseField]; if(!baseStr)return;
-      const base=new Date(baseStr+'T12:00:00'); if(Number.isNaN(base.getTime()))return;
-      REV_DAYS.forEach(day=>{
-        const due=new Date(base); due.setDate(due.getDate()+reviewOffset(day)); const dueKey=dateKey(due);
-        const done=!!(item.done&&item.done[day]); if(done)return;
-        const parts=key.split('::'); const topic=parts.slice(1).join('::');
-        // Show scheduled markings on their real due date. Carry overdue items forward
-        // in today's queue without changing the original D3/D7/D14 due date.
-        if(dueKey===dateStr || (dateStr===today && dueKey<today)){
-          out.push({key,day,subj:parts[0],topic,kind,dueDate:dueKey,overdue:dueKey<today,done:false});
-        }
-      });
-    });
+function calRevisionItemsForDate(dateStr,plans=revisionPlans(readNotesForRevision()),subjects=subjectReviews()){
+  const out=[],today=todayKey();
+  for(const plan of plans)for(const step of plan.steps){
+    if(step.done||!(step.dueDate===dateStr||dateStr===today&&step.dueDate<today))continue;
+    out.push({...step,plan,subj:plan.subj,topic:plan.topic,kind:plan.kind,overdue:step.dueDate<today});
   }
-  addSet(auto,'scheduledOn','auto'); addSet(manual,'learnedOn','manual');
-  subjectReviews().forEach(item=>{
+  subjects.forEach(item=>{
     if(item.dueDate===dateStr || dateStr===today&&item.overdue)out.push(item);
   });
   return out.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||a.subj.localeCompare(b.subj)||a.topic.localeCompare(b.topic)||a.day-b.day);
 }
-function calCompleteRevision(item){
+function completeScheduledRevision(plan,day){
   const confidence=window.prompt('Confidence after revision (optional): 1 = low, 5 = strong. Leave blank to skip.','');
   if(confidence===null)return;
   const questions=window.prompt('Questions solved (optional):',''); if(questions===null)return;
-  const storeKey=item.kind==='auto'?'g27_revs':'g27_rev_manual'; const all=lg(storeKey)||{}; const rec=all[item.key]; if(!rec)return;
-  rec.done=rec.done||{}; rec.done[item.day]=true;
-  rec.results=rec.results||{}; rec.results[item.day]={completedOn:todayKey(),confidence:confidence.trim()?Math.max(1,Math.min(5,parseInt(confidence,10)||1)):null,questionsSolved:questions.trim()?Math.max(0,parseInt(questions,10)||0):null};
-  all[item.key]=rec; ls(storeKey,all); render();
+  if(markRevisionStep(plan,day,true,{
+    confidence:confidence.trim()?Math.max(1,Math.min(5,parseInt(confidence,10)||1)):null,
+    questionsSolved:questions.trim()?Math.max(0,parseInt(questions,10)||0):null
+  }))render();
 }
 function calRevisionRow(item){
   const stage=(item.kind==='subject'?'R':'D')+item.day;
   const shown=item.kind==='subject'?stage:'D'+reviewOffset(item.day);
   const row=div('cal-item',[div('cal-item-main',[
     div('cal-item-title',[calSubjectName(item.subj)+' · '+item.topic]),
-    div('cal-item-meta',[(item.overdue?'Overdue · ':'Due · ')+fmtDate(item.dueDate)+' · '+reviewTasks[stage]])
-  ]),div('cal-chip'+(item.overdue?' missed':''),[shown])]);
-  if(item.kind==='subject')row.append(btn('cal-icon-btn','Record',()=>openSubjectReview(item.subj)));
-  else if(item.dueDate<=todayKey())row.append(btn('cal-icon-btn','Complete',()=>calCompleteRevision(item)));
+    div('cal-item-meta',[(item.carried?'Carried from ':item.overdue?'Overdue · Scheduled for ':'Scheduled for ')+fmtDate(item.dueDate)+' · '+reviewTasks[stage]])
+  ]),div('cal-chip'+(item.done?' done':item.overdue?' missed':''),[shown])]);
+  if(item.done)row.append(div('cal-item-meta',[item.completedOn?'Completed '+fmtDate(item.completedOn):'Completed · date unknown']));
+  else if(item.kind==='subject')row.append(btn('cal-icon-btn','Record',()=>openSubjectReview(item.subj)));
+  else if(item.dueDate<=todayKey())row.append(btn('cal-icon-btn','Complete',()=>completeScheduledRevision(item.plan,item.day)));
   return row;
+}
+function calendarRevisionHistory(plans){
+  const events=new Map();
+  for(const event of revisionLedger())events.set(revisionToken(event,event.day),event);
+  for(const plan of plans)for(const step of plan.steps){
+    const id=revisionToken(plan,step.day);
+    if(step.result&&!events.has(id))events.set(id,{...step.result,kind:plan.kind,subj:plan.subj,topic:plan.topic,day:step.day});
+  }
+  const db=readMaster();
+  if(db)for(const subject of masterSubjects(db))for(const day of [1,2,3]){
+    const completedOn=subject['r'+day];
+    const dueDate=[null,subject.finished,subject.r1&&studyDatePlus(subject.r1,r2Gap),subject.due3][day];
+    if(validStudyDate(completedOn))events.set('subject:'+subject.id+':'+day,
+      {kind:'subject',subj:subject.id,topic:'Subject review',day,completedOn,dueDate});
+  }
+  return [...events.values()];
+}
+function calendarReminderSeries(plans,subjects,history){
+  const reminders=new Map();
+  const key=item=>item.kind==='subject'?JSON.stringify(['subject',item.subj,item.day]):revisionToken(item,item.day);
+  for(const plan of plans)for(const step of plan.steps){
+    reminders.set(revisionToken(plan,step.day),{
+      ...step,plan,kind:plan.kind,subj:plan.subj,topic:plan.topic,
+      dueDate:validStudyDate(step.result?.dueDate)?step.result.dueDate:step.dueDate,completedOn:step.result?.completedOn
+    });
+  }
+  for(const item of subjects)if(validStudyDate(item.dueDate))reminders.set(key(item),item);
+  for(const event of history)if(validStudyDate(event.dueDate)){
+    const id=key(event);
+    reminders.set(id,{...reminders.get(id),...event,done:true});
+  }
+  return [...reminders.values()].sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||a.topic.localeCompare(b.topic));
+}
+function calendarRemindersForDate(date,series,today){
+  return series.flatMap(item=>{
+    const carried=item.dueDate<date&&date<=today&&(!item.done||item.completedOn>=date);
+    return item.dueDate===date||carried?[{...item,carried,overdue:!item.done&&item.dueDate<today}]:[];
+  });
 }
 function renderCalendar(){
   const year=CAL_VIEW.getFullYear(),month=CAL_VIEW.getMonth();const monthName=CAL_VIEW.toLocaleDateString('en-IN',{month:'long',year:'numeric'});
@@ -265,29 +290,75 @@ function renderCalendar(){
   const header=div('card');const toolbar=div('cal-toolbar');const title=div('cal-month',[monthName]);const actions=div('cal-actions');
   actions.appendChild(btn('cal-icon-btn','‹',()=>{CAL_VIEW.setMonth(CAL_VIEW.getMonth()-1);render();}));actions.appendChild(btn('cal-icon-btn','Today',()=>{CAL_VIEW=new Date();CAL_VIEW.setDate(1);CAL_SELECTED=todayKey();render();}));actions.appendChild(btn('cal-icon-btn','›',()=>{CAL_VIEW.setMonth(CAL_VIEW.getMonth()+1);render();}));toolbar.appendChild(title);toolbar.appendChild(actions);header.appendChild(toolbar);
   const grid=div('cal-grid');['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].forEach(d=>grid.appendChild(div('cal-weekday',[d])));
-  const first=new Date(year,month,1);const offset=(first.getDay()+6)%7;const start=new Date(year,month,1-offset);const today=todayKey();const evs=calEvents();const logs=calLogs();
+  const first=new Date(year,month,1);const offset=(first.getDay()+6)%7;const start=new Date(year,month,1-offset);const today=todayKey();const evs=calEvents();
+  const plans=revisionPlans(readNotesForRevision()),subjects=subjectReviews(),history=calendarRevisionHistory(plans);
+  const reminders=calendarReminderSeries(plans,subjects,history);
+  function selectDay(date,showRevisions=false){
+    CAL_SELECTED=date;
+    render();
+    if(showRevisions){
+      const heading=document.getElementById('calendar-revision-reminders');
+      heading.focus({preventScroll:true});
+      heading.scrollIntoView({block:'start'});
+    }
+  }
   for(let i=0;i<42;i++){
-    const d=new Date(start);d.setDate(start.getDate()+i);const k=dateKey(d);const study=calStudySummary(k);const dayEvents=evs.filter(e=>e.date===k);const revs=calRevisionItemsForDate(k);const classes=['cal-day',d.getMonth()!==month?'outside':'',k===CAL_SELECTED?'selected':'',k===today?'today':'',revs.length?'has-revisions':''].filter(Boolean).join(' ');
-    const cell=btn(classes,'',()=>{CAL_SELECTED=k;render();});const num=div('cal-day-num',[String(d.getDate())]);cell.appendChild(num);
+    const d=new Date(start);d.setDate(start.getDate()+i);const k=dateKey(d);const study=calStudySummary(k);const dayEvents=evs.filter(e=>e.date===k);const revs=calendarRemindersForDate(k,reminders,today);const classes=['cal-day',d.getMonth()!==month?'outside':'',k===CAL_SELECTED?'selected':'',k===today?'today':'',revs.length?'has-revisions':''].filter(Boolean).join(' ');
+    const frame=div(classes,[],{'data-date':k});
+    const cell=btn('cal-day-select','',()=>selectDay(k));
+    cell.setAttribute('aria-label',fmtDate(k));
+    if(k===CAL_SELECTED)cell.setAttribute('aria-current','date');
+    const num=div('cal-day-num',[String(d.getDate())]);cell.appendChild(num);
     // Compact, topic-level revision labels inside each date, like the original reference calendar.
     const labels=div('cal-day-labels');
     revs.slice(0,3).forEach(r=>{const pill=div('cal-rev-label d'+r.day,[r.subj+': '+r.topic+' · '+(r.kind==='subject'?'R'+r.day:'D'+reviewOffset(r.day))]);pill.title=calSubjectName(r.subj)+' — '+r.topic+' · '+(r.kind==='subject'?'R'+r.day:'D'+reviewOffset(r.day))+(r.overdue?' (overdue)':'');labels.appendChild(pill);});
-    if(study.has&&!revs.length)labels.appendChild(el('span','cal-dot study',[],{title:'Study recorded'}));
+    if(study.has||plans.some(plan=>plan.base===k))labels.appendChild(el('span','cal-dot study',[],{title:'Study recorded'}));
+    if(history.some(event=>event.completedOn===k))labels.appendChild(div('cal-rev-label completed-revision',['Revision completed']));
     dayEvents.slice(0,1).forEach(e=>{const pill=div('cal-rev-label event-label',[e.title]);pill.title=e.title;labels.appendChild(pill);});
-    if(revs.length>3){labels.appendChild(div('cal-item-meta',['+'+(revs.length-3)+' more']));}
-    cell.appendChild(labels);grid.appendChild(cell);
+    cell.appendChild(labels);frame.append(cell);
+    if(revs.length>3){
+      const more=btn('cal-day-more','+'+(revs.length-3)+' more',()=>selectDay(k,true));
+      more.setAttribute('aria-label','Show all '+revs.length+' revision reminders for '+fmtDate(k));
+      frame.append(more);
+    }
+    grid.appendChild(frame);
   }
   header.appendChild(grid);const legend=div('cal-legend');[['cal-dot study','Study history'],['cal-dot revision',intervals.map(d=>'D'+d).join(' / ')+' revision'],['cal-dot event','Upcoming event'],['cal-dot done','Completed event']].forEach(([cls,label])=>{const item=div('');item.appendChild(el('span',cls));item.appendChild(document.createTextNode(label));legend.appendChild(item);});header.appendChild(legend);wrap.appendChild(header);
   const selected=calStudySummary(CAL_SELECTED);const dayEvents=evs.filter(e=>e.date===CAL_SELECTED).sort((a,b)=>(a.time||'').localeCompare(b.time||''));
   const details=div('card',[div('ct',['Selected day']),div('cal-month',[new Date(CAL_SELECTED+'T12:00:00').toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})])]);
+  const datedStudy=plans.filter(plan=>plan.base===CAL_SELECTED);
+  if(selected.dailyNote)details.append(div('cal-item',[div('cal-item-main',[
+    div('cal-item-title',['Daily note']),div('note-card-body',[selected.dailyNote])
+  ])]));
+  for(const plan of datedStudy)details.append(div('cal-item',[div('cal-item-title',[
+    calSubjectName(plan.subj)+' · '+plan.topic+' · '+(plan.kind==='note'?'Note saved':'Topic studied')
+  ])]));
   for(const r of dailyActivity(CAL_SELECTED)){
     const fields=[r.lectures!=null?r.lectures+' lectures':'',r.hours!=null?r.hours+' h':'',r.attempt!=null?r.attempt+' PYQs':'',r.revision==='Yes'?'Revised':'',r.notes==='Yes'?'Notes updated':''];
     details.append(div('cal-item',[div('cal-item-main',[div('cal-item-title',[calSubjectName(r.subject)+' / Daily']),div('cal-item-meta',[fields.filter(Boolean).join(', ')])])]));
   }
   if(selected.logs.length){selected.logs.forEach((log,i)=>{const row=div('cal-item');const main=div('cal-item-main',[div('cal-item-title',[log.subjectName||calSubjectName(log.subject)]),div('cal-item-meta',[[log.activity,log.topic,log.minutes?log.minutes+' min':''].filter(Boolean).join(' · ')])]);row.appendChild(main);row.appendChild(btn('cal-icon-btn','×',()=>{const all=calLogs();all[CAL_SELECTED]=(all[CAL_SELECTED]||[]).filter((_,j)=>j!==i);if(!all[CAL_SELECTED].length)delete all[CAL_SELECTED];ls('g27_calendar_logs',all);render();}));details.appendChild(row);});}
   if(selected.mins||Object.values(selected.wins).some(Boolean)||selected.tiles){const meta=div('cal-item-meta',['Existing tracker record: '+(selected.mins?selected.mins+' minutes timer time':'')+(Object.values(selected.wins).some(Boolean)?' · '+Object.values(selected.wins).filter(Boolean).length+' daily wins':'')+(selected.tiles?' · '+selected.tiles+' tasks completed':'')]);details.appendChild(meta);}
-  if(!selected.has)details.appendChild(div('cal-empty',['No study activity recorded for this date yet. Add a study log below, or use the timer and daily tasks to build your history.']));
-  const dayRevisions=calRevisionItemsForDate(CAL_SELECTED);details.appendChild(div('ct',['Revisions due / carried forward · '+dayRevisions.length]));if(dayRevisions.length)dayRevisions.forEach(r=>details.appendChild(calRevisionRow(r)));else details.appendChild(div('cal-empty',['No revisions due on this date.']));
+  for(const event of dayEvents)details.append(div('cal-item',[div('cal-item-main',[
+    div('cal-item-title',[event.title]),
+    div('cal-item-meta',[[event.done?'Completed event':'Scheduled event',event.time,event.type,event.notes].filter(Boolean).join(' · ')])
+  ])]));
+  const completed=history.filter(event=>event.completedOn===CAL_SELECTED);
+  if(!selected.has&&!datedStudy.length&&!completed.length)details.appendChild(div('cal-empty',['No study activity recorded for this date.']));
+  if(completed.length){
+    details.append(div('ct',['Completed revisions · '+completed.length]));
+    for(const event of completed)details.append(div('cal-item completed-revision',[
+      div('cal-item-title',[calSubjectName(event.subj)+' · '+event.topic]),
+      div('cal-item-meta',[[event.kind==='subject'?'R'+event.day:'Revision '+(REV_DAYS.indexOf(event.day)+1),
+        validStudyDate(event.dueDate)?'Scheduled '+fmtDate(event.dueDate):'',
+        Number.isInteger(event.confidence)?'Confidence '+event.confidence+'/5':'',
+        Number.isInteger(event.questionsSolved)?event.questionsSolved+' questions solved':''].filter(Boolean).join(' · ')])
+    ]));
+  }
+  const dayRevisions=calendarRemindersForDate(CAL_SELECTED,reminders,today);
+  details.append(el('h3','ct',['Revision reminders · '+dayRevisions.length],{id:'calendar-revision-reminders',tabindex:'-1'}));
+  if(dayRevisions.length)dayRevisions.forEach(r=>details.append(calRevisionRow(r)));
+  else details.append(div('cal-empty',['No revisions scheduled or carried over on this date.']));
   wrap.appendChild(details);return wrap;
 }
 
@@ -570,7 +641,8 @@ function renderPhases(){
 const noteSubjects=new Map([['general','General'],...REV_SUBJECTS_LIST.map(s=>[s.id,s.name])]);
 const importance=new Map([['unsorted','Normal'],['good','📌 Good to Remember'],['important','⭐ Very Important']]);
 const noteFilters={subject:'',category:'',topic:''};
-const collapsedSubjects=new Set();
+const expandedNoteSubjects=new Set();
+const expandedReviewWeeks=new Set();
 const emptyNote=()=>({subject:'general',category:'unsorted',topics:'',editing:null});
 let noteDraft=emptyNote(),noteSaving=false;
 function noteDirty(){
@@ -601,9 +673,8 @@ function renderNotes(){
   let source;
   try{source=noteStore.read()}catch{return div('card',['Could not read this note collection.'])}
   const {cards}=source;
-  const mistakes=localStorage.getItem('g27_mistakes')===null?[]:lg('g27_mistakes');
-  if([cards,mistakes].some(list=>!Array.isArray(list)||list.some(r=>!r||typeof r!=='object'||Array.isArray(r))))
-    return div('card',['Could not read saved notes or mistakes. Your data is unchanged.']);
+  if(cards.some(r=>!r||typeof r!=='object'||Array.isArray(r)))
+    return div('card',['Could not read saved notes.']);
   const noteText=v=>v==null?'':typeof v==='string'?v:JSON.stringify(v);
   let q=NOTE_SEARCH.toLowerCase().trim();
   const subjectOf=c=>noteSubjects.has(c.subject)?c.subject:'general';
@@ -665,7 +736,6 @@ function renderNotes(){
     noteSaving=false;
     if(!saved)return;
     if(!editing)markStudiedToday();
-    collapsedSubjects.delete(subject);
     NOTE_SEARCH='';
     Object.assign(noteFilters,{subject:'',category:'',topic:''});
     clearDraft();render();
@@ -813,65 +883,71 @@ function renderNotes(){
           section.append(more);
         }
       }
-      section.open=!collapsedSubjects.has(id)||!!q||!!noteFilters.subject;
+      section.open=expandedNoteSubjects.has(id)||!!q||!!noteFilters.subject;
       if(section.open)showMore();
       section.ontoggle=()=>{
         if(section.open&&!shown)showMore();
         if(!section.isConnected||q||noteFilters.subject)return;
-        if(section.open)collapsedSubjects.delete(id);else collapsedSubjects.add(id);
+        if(section.open)expandedNoteSubjects.add(id);else expandedNoteSubjects.delete(id);
       };
       libCard.append(section);
     }
   }
   refreshLibrary();
 
-  function mistakeField(label,example,value,setValue,required=false){
-    const input=el('input','mistake-inp',[],{type:'text',placeholder:'e.g. '+example});
-    input.value=value;
-    input.required=required;
-    input.oninput=()=>setValue(input.value);
-    return el('label','',[el('strong','mistake-meta',[label]),input]);
+  return div('',[searchBar,writeCard,libCard,reader,renderNotesReview(source,openNote)]);
+}
+
+function renderNotesReview(source,openNote){
+  const today=todayKey(),weekEnd=studyDatePlus(today,6);
+  const list=revisionPlans(source).map(plan=>({plan,next:plan.steps.filter(step=>!step.done)
+    .sort((a,b)=>a.dueDate.localeCompare(b.dueDate))[0]})).filter(({next})=>next);
+  list.sort((a,b)=>a.next.dueDate.localeCompare(b.next.dueDate)||a.plan.topic.localeCompare(b.plan.topic));
+  const weeks=new Map();
+  for(const row of list){
+    const index=row.next.dueDate<=weekEnd?0:Math.floor((Date.parse(row.next.dueDate)-Date.parse(today))/604800000);
+    if(!weeks.has(index))weeks.set(index,[]);
+    weeks.get(index).push(row.plan);
   }
-  const mlForm=div('card',[
-    div('ct',['Mistake Log — Add entry']),
-    div('mistake-form',[
-      mistakeField('Subject','Operating Systems',ML_SUBJ,v=>ML_SUBJ=v),
-      mistakeField('Mistake (required)','I used FIFO for an LRU question.',ML_MISTAKE,v=>ML_MISTAKE=v,true),
-      mistakeField('Cause','I tracked arrival time instead of last use.',ML_REASON,v=>ML_REASON=v),
-      mistakeField('Correction','Update the last use on every page hit.',ML_FIX,v=>ML_FIX=v),
-      (()=>{const b=document.createElement('button');b.className='note-save-btn';b.textContent='💾 Log Mistake';b.style.background='var(--dan)';
-      b.onclick=()=>{if(!ML_MISTAKE.trim())return;const ex=lg('g27_mistakes')||[];ex.unshift({id:'ml_'+Date.now(),date:todayKey(),subject:ML_SUBJ.trim(),mistake:ML_MISTAKE.trim(),reason:ML_REASON.trim(),fix:ML_FIX.trim()});try{saveRaw('g27_mistakes',JSON.stringify(ex))}
-      catch{return alert('Mistake not saved. Check storage and retry.')}
-      ML_SUBJ='';ML_MISTAKE='';ML_REASON='';ML_FIX='';render();};return b})(),
-    ]),
-  ]);
-
-  const mlListCard=mistakes.length?div('card',[
-    div('ct',['Mistake Log — '+mistakes.length+(mistakes.length===1?' entry':' entries')]),
-    ...mistakes.map(m=>{
-      const del=btn('mistake-del','×',()=>{
-        const ex=lg('g27_mistakes')||[];
-        ls('g27_mistakes',ex.filter(x=>x.id!==m.id));render();
-      });
-      del.setAttribute('aria-label','Remove mistake '+noteText(m.mistake));
-      return div('mistake-card',[
-        del,
-        div('mistake-subject',[noteText(m.subject)||'General']),
-        m.date&&div('mistake-date',[fmtDate(noteText(m.date))]),
-        div('mistake-text',[el('strong','',['Mistake — ']),noteText(m.mistake)]),
-        m.reason&&div('mistake-meta',[el('strong','',['Cause — ']),noteText(m.reason)]),
-        m.fix&&div('mistake-fix',[el('strong','',['Correction — ']),noteText(m.fix)])
-      ],{style:'overflow-wrap:anywhere'});
-    })
-  ]):null;
-
-  return div('',[searchBar,writeCard,libCard,reader,mlForm,mlListCard].filter(Boolean));
+  function table(plans){
+    if(!plans.length)return div('cal-empty',['Nothing due this week.']);
+    const head=el('thead','',[el('tr','',[
+      el('th','',['Note / topic'],{scope:'col'}),
+      ...REV_DAYS.map((day,i)=>el('th','',[['First','Second','Third'][i]+' · D'+reviewOffset(day)],{scope:'col'}))
+    ])]);
+    const body=el('tbody','',plans.map(plan=>el('tr','',[
+      el('th','',[
+        plan.kind==='note'?btn('note-edit',plan.topic,()=>openNote(plan.card,plan.index)):plan.topic,
+        div('cal-item-meta',[calSubjectName(plan.subj)])
+      ],{scope:'row'}),
+      ...plan.steps.map(step=>{
+        const status=step.done?(step.result?'Completed '+fmtDate(step.result.completedOn):'Completed · date unknown'):
+          step.dueDate<today?'Overdue':step.dueDate===today?'Due today':'Scheduled';
+        const cell=el('td','',[el('time','',[fmtDate(step.dueDate)],{datetime:step.dueDate}),div('cal-item-meta',[status])]);
+        if(!step.done&&step.dueDate<=today)cell.append(btn('cal-icon-btn','Complete',()=>completeScheduledRevision(plan,step.day)));
+        return cell;
+      })
+    ])));
+    return div('note-review-table',[el('table','',[head,body])]);
+  }
+  const card=div('card note-review',[div('ct',['Notes & topic revisions']),
+    el('h3','',['Coming week · '+fmtDate(today)+' – '+fmtDate(weekEnd)]),table(weeks.get(0)||[])]);
+  for(const [index,plans] of weeks){
+    if(!index)continue;
+    const start=studyDatePlus(today,index*7),end=studyDatePlus(start,6);
+    const week=el('details','note-group',[el('summary','',[fmtDate(start)+' – '+fmtDate(end),el('span','note-group-count',[plans.length])]),table(plans)]);
+    week.open=expandedReviewWeeks.has(start);
+    week.ontoggle=()=>{if(week.open)expandedReviewWeeks.add(start);else expandedReviewWeeks.delete(start)};
+    card.append(week);
+  }
+  return card;
 }
 
 // ── REVISION TAB ───────────────────────────────────────────────
 function renderRevision(){
   const today=todayKey();
   const manualData=lg('g27_rev_manual')||{};
+  const manualPlans=new Map(revisionPlans().filter(plan=>plan.records.some(ref=>ref.kind==='manual')).map(plan=>[plan.key,plan]));
   const notifOn=!!(lg('g27_notif_on'));
 
  let savedNotifs=lg('g27_notifs');
@@ -881,7 +957,7 @@ function renderRevision(){
 
   const subjCards=REV_SUBJECTS_LIST.map(subj=>{
     const entries=Object.entries(manualData).filter(([k])=>k.startsWith(subj.id+'::')).map(([k,v])=>({key:k,topic:k.split('::')[1],...v}));
-    const dueCount=entries.filter(e=>REV_DAYS.some(d=>{const base=new Date(e.learnedOn+'T12:00:00');const dd=new Date(base);dd.setDate(base.getDate()+reviewOffset(d));return dateKey(dd)===today&&!(e.done&&e.done[d]);})).length;
+    const dueCount=entries.filter(entry=>manualPlans.get(entry.key)?.steps.some(step=>step.dueDate===today&&!step.done)).length;
     const isExp=REV_EXP===subj.id;
 
     const hdr=div('rev-subj-hdr',[
@@ -912,19 +988,20 @@ function renderRevision(){
       if(entries.length===0){const em=div('note-zone-empty');em.textContent='No subtopics logged';body.appendChild(em);}
       else{
         entries.sort((a,b)=>b.learnedOn.localeCompare(a.learnedOn)).forEach(entry=>{
-          const anyDue=REV_DAYS.some(d=>{const base=new Date(entry.learnedOn+'T12:00:00');const dd=new Date(base);dd.setDate(base.getDate()+reviewOffset(d));return dateKey(dd)===today&&!(entry.done&&entry.done[d]);});
+          const plan=manualPlans.get(entry.key);
+          const anyDue=plan?.steps.some(step=>step.dueDate===today&&!step.done);
           const row=div('rev-topic-row'+(anyDue?' due-row':''));
           const nm=div('rev-topic-name');nm.textContent=entry.topic;
           const dt=div('rev-topic-date');dt.textContent=fmtDate(entry.learnedOn);
-          const pills=div('rev-pills',REV_DAYS.map(d=>{
-            const base=new Date(entry.learnedOn+'T12:00:00');const dd=new Date(base);dd.setDate(base.getDate()+reviewOffset(d));
-            const dk=dateKey(dd);const isDone=entry.done&&entry.done[d];const isDue=dk===today&&!isDone;
-            const pill=div('rev-day-pill '+(isDone?'done-pill':isDue?'due':'pending'));
-            pill.textContent='D'+reviewOffset(d)+(isDone?' ✓':'');pill.title='Due: '+fmtDate(dk);
-            pill.onclick=()=>{const md=lg('g27_rev_manual')||{};if(!md[entry.key])return;md[entry.key].done=md[entry.key].done||{};md[entry.key].done[d]=!isDone;ls('g27_rev_manual',md);render();};
+          const pills=div('rev-pills',(plan?.steps||[]).map(step=>{
+            const isDue=step.dueDate===today&&!step.done;
+            const pill=btn('rev-day-pill '+(step.done?'done-pill':isDue?'due':'pending'),
+              'D'+reviewOffset(step.day)+(step.done?' ✓':''),()=>{if(markRevisionStep(plan,step.day,!step.done))render();});
+            pill.title='Due: '+fmtDate(step.dueDate);
+            pill.setAttribute('aria-pressed',String(step.done));
             return pill;
           }));
-          const del=document.createElement('button');del.className='rev-del-btn';del.textContent='×';del.onclick=()=>{const md=lg('g27_rev_manual')||{};delete md[entry.key];ls('g27_rev_manual',md);render();};
+          const del=document.createElement('button');del.className='rev-del-btn';del.textContent='×';del.onclick=()=>{if(removeManualRevision(entry.key))render();};
           row.appendChild(nm);row.appendChild(dt);row.appendChild(pills);row.appendChild(del);body.appendChild(row);
         });
       }

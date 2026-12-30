@@ -214,6 +214,14 @@ async function scenarios(browser){
  assert.equal(await b.evaluate(()=>noteStore.read().cards[0].title),'Edited once');
  assert.deepEqual(await b.evaluate(()=>noteStore.read().cards[0].content),rich);
  console.log('PASS single-note SQL delta and rich document after second-device sign-in and reload');
+ const historyRevision=all().revision;
+ assert.ok(await a.evaluate(()=>markRevisionStep(revisionPlans(noteStore.read()).find(plan=>plan.topic==='Edited once'),3)));
+ await wait(a,'Synced');await sync(b);
+ const reviewDelta=rpc({p_since:historyRevision,p_expected:null,p_changes:[]});
+ assert.deepEqual(reviewDelta.records.map(([key])=>JSON.parse(key)),['g27_revision_history_v1']);
+ assert.deepEqual(await b.evaluate(()=>revisionLedger().map(event=>[event.topic,event.day])),[['Edited once',3]]);
+ assert.deepEqual(await b.evaluate(()=>noteStore.read().cards[0].content),rich);
+ console.log('PASS revision history sync without rewriting the rich note');
  await b.context().setOffline(true);
  await b.evaluate(()=>ls('g27_dpps',{offline:1}));
  await wait(b,'Pending');

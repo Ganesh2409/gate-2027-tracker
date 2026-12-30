@@ -137,10 +137,11 @@ const url=require('node:url').pathToFileURL(require('node:path').resolve('gate20
   };
   await check(body);
   await p.locator('.note-save-btn').first().click();
-  await p.locator('.note-card').waitFor();
-  await p.reload();await p.locator('.note-card').waitFor();
+  await p.locator('.note-group summary').filter({hasText:'General'}).waitFor();
+  const general=p.locator('.note-group summary').filter({hasText:'General'});
+  await p.reload();await general.click();
   assert.equal(await p.locator('.note-card-body').count(),0);
-  const tile=p.getByRole('button',{name:'Formatted',exact:true});
+  const tile=p.locator('.note-card').filter({hasText:'Formatted'});
   await tile.click();
   await check(p.locator('.note-card-body'));
   await p.keyboard.press('Escape');
@@ -154,7 +155,7 @@ const url=require('node:url').pathToFileURL(require('node:path').resolve('gate20
   await body.focus();await p.keyboard.press('Control+End');await p.keyboard.type('added');
   await p.locator('.note-save-btn').first().click();
   await p.getByText('Save Note',{exact:true}).waitFor();
-  await p.reload();await p.locator('.note-card').waitFor();
+  await p.reload();await general.click();
   assert.equal((await read()).length,1);
   await tile.click();
   await check(p.locator('.note-card-body'));

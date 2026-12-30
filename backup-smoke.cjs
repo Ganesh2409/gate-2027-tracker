@@ -74,6 +74,7 @@ async function run() {
       notif_on:false,notif_times:['14:00'],notifs:[],preferences:{future:{a:1}},pyq_scores:[],
       resource_links_v1:[],resources_v1:[{name:'test',url:'https://example.invalid',extra:true}],
       rev_manual:{},revs:{},studied:{},subj_last_touch:{},subject_phase:{},tile_order:[],
+      revision_history_v1:{fixture:{kind:'note',topic:'Fixture',day:3,completedOn:'2025-01-04',unknown:{keep:true}}},
       'custom_2025-01-01':[],'note_2025-01-01':'मराठी','tile_done_2025-01-01':{},
       'total_2025-01-01':900,'win_2025-01-01':{},'nk_2025-01-01_1200_1':true
     };

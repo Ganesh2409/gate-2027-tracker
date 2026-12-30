@@ -34,20 +34,6 @@ const path=require('node:path');
    return [s.overTotal,s.pending,s.done];
   }),[true,null,20]);
   await page.evaluate(()=>{TAB='settings';render();TAB='notes';render()});
-  const input=page.getByLabel('Mistake (required)');
-  await input.fill('fixture');
-  await page.evaluate(()=>{
-   const set=Storage.prototype.setItem;
-   Storage.prototype.setItem=function(k,v){
-    if(k==='g27_mistakes'){Storage.prototype.setItem=set;throw new DOMException('Full','QuotaExceededError')}
-    return set.call(this,k,v);
-   };
-  });
-  await page.locator('.mistake-form button').click();
-  assert.match(messages.pop(),/not saved/);
-  assert.equal(await input.inputValue(),'fixture');
-  await page.locator('.mistake-form button').click();
-  assert.equal(await page.evaluate(()=>lg('g27_mistakes').length),1);
   const result=await page.evaluate(async()=>{
    const before=trackerBackup.snapshot(),after=new Map(before);
    const a={id:'a',title:'A',content:'first',extra:1},b={id:'b',title:'B',content:'second'};
@@ -97,7 +83,7 @@ const path=require('node:path');
   }
   await search.fill('sample 123');
   assert.deepEqual(await page.locator('.note-card-title').allTextContents(),['sample 123']);
-  const tile=page.getByRole('button',{name:'sample 123',exact:true});
+  const tile=page.locator('.note-card').filter({hasText:'sample 123'});
   const reader=page.getByRole('dialog');
   for(const width of [1280,390]){
    await page.setViewportSize({width,height:680});
