@@ -65,9 +65,20 @@ function openSubjectReview(id){
  reviewSubject=id;masterView='Revision';editorIndex=-1;TAB='master';ls('g27_tab',TAB);render();
  document.querySelector('.entry')?.scrollIntoView({block:'center'})
 }
+const openReviewPanels=new Set();
+function reviewDisclosure(id,label){
+ const panel=el('details','review-disclosure',[el('summary','',[label])]);
+ panel.open=openReviewPanels.has(id);
+ panel.ontoggle=()=>{
+  if(!panel.isConnected)return;
+  if(panel.open)openReviewPanels.add(id);else openReviewPanels.delete(id);
+ };
+ return panel;
+}
 function reviewPanel(compact){
  const due=calRevisionItemsForDate(todayKey());
- const box=div('card master reviewPanel',[el('h3','',['Revision · '+due.length+' due or overdue'])]);
+ const box=reviewDisclosure(compact?'dashboard':'revision','Revision · '+due.length+' due or overdue');
+ box.classList.add('card','master','reviewPanel');
  if(!due.length)box.append(el('p','',['Nothing due']));
  due.slice(0,compact?3:due.length).forEach(item=>box.append(calRevisionRow(item)));
  if(compact){

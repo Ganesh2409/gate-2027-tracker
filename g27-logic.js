@@ -93,6 +93,8 @@ function revisionPlans(source=null){
         topics.set(token,plan);plans.push(plan);
       }
       topics.get(token).records.push({kind,record});
+      if(kind==='manual'&&typeof record.subtopicTitle==='string'&&record.subtopicTitle.trim())
+        topics.get(token).topic=record.subtopicTitle;
     }
   }
   source?.cards.forEach((card,index)=>{
@@ -154,6 +156,18 @@ function markRevisionStep(plan,day,done=true,details={}){
 }
 function topicRevisionPlan(kind,key){
   return revisionPlans().find(plan=>plan.key===key&&plan.records.some(ref=>ref.kind===kind));
+}
+// Keep the original storage key stable for existing results and Calendar history.
+function saveSubtopicTitle(key,original,title){
+  return writeRevisionPatch(get=>{
+    const data=get(topicRevisionStores.manual);
+    if(JSON.stringify(data[key])!==JSON.stringify(original))throw Error('This topic changed. Reload before editing.');
+    const subject=key.split('::')[0];
+    if(revisionPlans().some(plan=>plan.subj===subject&&plan.key!==key&&plan.topic.toLowerCase()===title.toLowerCase()))
+      throw Error('That topic already exists.');
+    data[key].subtopicTitle=title;
+    return {[topicRevisionStores.manual]:data};
+  });
 }
 function removeManualRevision(key){
   return writeRevisionPatch(get=>{

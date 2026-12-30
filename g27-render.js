@@ -80,6 +80,8 @@ function renderTiles(){
 
   const list=div('tile-list');
 
+  const dueList=reviewDisclosure('today','Revisions due · '+revTiles.length);
+  if(revTiles.length)list.append(dueList);
   revTiles.forEach(tile=>{
     const isDone=!!done[tile.id];
     const row=div('tile rev-tile'+(isDone?' done-tile':''));
@@ -92,7 +94,7 @@ function renderTiles(){
     ]);
     if(tile.desc){const d=div('tile-desc');d.textContent=tile.desc;row.appendChild(top);row.appendChild(d);}
     else row.appendChild(top);
-    list.appendChild(row);
+    dueList.appendChild(row);
   });
 
   allTiles.forEach((tile,idx)=>{
@@ -251,6 +253,7 @@ function calendarRevisionHistory(plans){
   for(const event of revisionLedger())events.set(revisionToken(event,event.day),event);
   for(const plan of plans)for(const step of plan.steps){
     const id=revisionToken(plan,step.day);
+    if(events.has(id)&&plan.kind==='topic')events.set(id,{...events.get(id),topic:plan.topic});
     if(step.result&&!events.has(id))events.set(id,{...step.result,kind:plan.kind,subj:plan.subj,topic:plan.topic,day:step.day});
   }
   const db=readMaster();
@@ -930,8 +933,14 @@ function renderNotesReview(source,openNote){
     ])));
     return div('note-review-table',[el('table','',[head,body])]);
   }
-  const card=div('card note-review',[div('ct',['Notes & topic revisions']),
-    el('h3','',['Coming week · '+fmtDate(today)+' – '+fmtDate(weekEnd)]),table(weeks.get(0)||[])]);
+  const card=div('card note-review',[div('ct',['Notes & topic revisions'])]);
+  const coming=el('details','note-group',[el('summary','',['Coming week · '+fmtDate(today)+' – '+fmtDate(weekEnd)]),table(weeks.get(0)||[])]);
+  coming.open=!expandedReviewWeeks.has('coming-closed');
+  coming.ontoggle=()=>{
+    if(!coming.isConnected)return;
+    if(coming.open)expandedReviewWeeks.delete('coming-closed');else expandedReviewWeeks.add('coming-closed');
+  };
+  card.append(coming);
   for(const [index,plans] of weeks){
     if(!index)continue;
     const start=studyDatePlus(today,index*7),end=studyDatePlus(start,6);
@@ -956,7 +965,8 @@ function renderRevision(){
  if(!Array.isArray(savedNotifs)){savedNotifs=(lg('g27_notif_times')||['06:00','13:30','21:00']).map((t,i)=>({id:'n_'+Date.now()+'_'+i,time:t,title:i===0?'Morning Revision':'GATE Study Reminder'}));ls('g27_notifs',savedNotifs);}function saveNotifField(i,key,val){const arr=[...(lg('g27_notifs')||[])];if(arr[i]){arr[i][key]=val;ls('g27_notifs',arr);}}function buildTimeSelect(i,n){const t12=to12h(n.time||'09:00');const wrap=div('notif-time-12');const hour=document.createElement('select');hour.className='notif-time-sel';for(let h=1;h<=12;h++){const o=document.createElement('option');o.value=String(h);o.textContent=String(h).padStart(2,'0');if(String(h)===t12.hour)o.selected=true;hour.appendChild(o);}const minute=document.createElement('select');minute.className='notif-time-sel';for(let m=0;m<60;m+=5){const mm=String(m).padStart(2,'0');const o=document.createElement('option');o.value=mm;o.textContent=mm;if(mm===t12.minute)o.selected=true;minute.appendChild(o);}const ampm=document.createElement('select');ampm.className='notif-time-sel';['AM','PM'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;if(v===t12.ampm)o.selected=true;ampm.appendChild(o);});function update(){saveNotifField(i,'time',from12h(hour.value,minute.value,ampm.value));}hour.onchange=update;minute.onchange=update;ampm.onchange=update;wrap.appendChild(hour);wrap.appendChild(document.createTextNode(':'));wrap.appendChild(minute);wrap.appendChild(ampm);return wrap;}const notifCard=div('notif-card',[div('ct',['📣 Daily Notifications']),...savedNotifs.map((n,i)=>{const row=div('notif-compact-row');const title=document.createElement('input');title.type='text';title.className='notif-title-inp';title.placeholder='Notification title';title.value=n.title||'';title.oninput=e=>saveNotifField(i,'title',e.target.value);const rm=document.createElement('button');rm.className='notif-rm';rm.textContent='×';rm.title='Delete notification';rm.onclick=()=>{const arr=[...(lg('g27_notifs')||[])];arr.splice(i,1);ls('g27_notifs',arr);render();};row.appendChild(title);row.appendChild(buildTimeSelect(i,n));row.appendChild(rm);return row;}),(()=>{const b=document.createElement('button');b.className='btn btn-gh';b.style.cssText='font-size:12px;padding:7px 14px;margin-top:10px';b.textContent='+ Add Notification';b.onclick=()=>{const arr=[...(lg('g27_notifs')||[])];arr.push({id:'n_'+Date.now(),time:'09:00',title:'GATE Study Reminder'});ls('g27_notifs',arr);render();};return b})(),div('notif-footer',[(()=>{const tog=document.createElement('button');tog.className='tog '+(notifOn?'on':'off');const knob=div('tog-knob');tog.appendChild(knob);tog.onclick=()=>{const newState=!notifOn;ls('g27_notif_on',newState);ensureAudio();playKrishnaFlute();if(newState&&'Notification'in window&&Notification.permission==='default'){Notification.requestPermission().then(()=>{showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');render();});}else if(newState){showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');}render();};return tog})(),(()=>{const l=div('notif-lbl');l.textContent=notifOn?'Screen popup ON':'Tap to enable screen popups';return l})()])]);
 
   const subjCards=REV_SUBJECTS_LIST.map(subj=>{
-    const entries=Object.entries(manualData).filter(([k])=>k.startsWith(subj.id+'::')).map(([k,v])=>({key:k,topic:k.split('::')[1],...v}));
+    const entries=Object.entries(manualData).filter(([k])=>k.startsWith(subj.id+'::'))
+      .map(([key,record])=>({...record,key,topic:manualPlans.get(key)?.topic||key.slice(subj.id.length+2)}));
     const dueCount=entries.filter(entry=>manualPlans.get(entry.key)?.steps.some(step=>step.dueDate===today&&!step.done)).length;
     const isExp=REV_EXP===subj.id;
 
@@ -978,8 +988,12 @@ function renderRevision(){
       const addBtn=document.createElement('button');addBtn.className='rev-add-btn';addBtn.textContent='+ Log';
       function addEntry(){
         const val=inp.value.trim();if(!val)return;
-        const k=subj.id+'::'+val;const ex=lg('g27_rev_manual')||{};
-        if(!ex[k]){ex[k]={learnedOn:todayKey(),done:{}};ls('g27_rev_manual',ex);}
+        if(entries.some(entry=>entry.topic.toLowerCase()===val.toLowerCase()))return alert('That topic already exists.');
+        const ex=lg('g27_rev_manual')||{};
+        let k=subj.id+'::'+val;
+        if(ex[k])k=subj.id+'::'+crypto.randomUUID();
+        ex[k]={learnedOn:todayKey(),done:{},subtopicTitle:val};
+        ls('g27_rev_manual',ex);
         inp.value='';render();
       }
       inp.onkeydown=e=>{if(e.key==='Enter')addEntry();};addBtn.onclick=addEntry;
@@ -1002,7 +1016,25 @@ function renderRevision(){
             return pill;
           }));
           const del=document.createElement('button');del.className='rev-del-btn';del.textContent='×';del.onclick=()=>{if(removeManualRevision(entry.key))render();};
-          row.appendChild(nm);row.appendChild(dt);row.appendChild(pills);row.appendChild(del);body.appendChild(row);
+          const edit=btn('note-edit','Edit',()=>{
+            const input=el('input','rev-inp',[],{'aria-label':'Subtopic title'});
+            input.value=entry.topic;
+            const cancel=()=>{row.replaceChildren(nm,dt,pills,edit,del);edit.focus()};
+            const save=()=>{
+              const title=input.value.trim();
+              if(!title){input.focus();return}
+              if(title===entry.topic)return cancel();
+              if(saveSubtopicTitle(entry.key,manualData[entry.key],title))render();
+            };
+            input.onkeydown=e=>{
+              if(e.isComposing)return;
+              if(e.key==='Enter')save();
+              if(e.key==='Escape')cancel();
+            };
+            row.replaceChildren(input,btn('rev-add-btn','Save',save),btn('note-edit','Cancel',cancel));
+            input.focus();input.select();
+          });
+          row.append(nm,dt,pills,edit,del);body.appendChild(row);
         });
       }
       card.appendChild(body);

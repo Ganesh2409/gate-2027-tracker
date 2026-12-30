@@ -61,7 +61,15 @@ button.note-card:hover{border-color:var(--acc)}
 .note-chevron{color:var(--acc);font-size:18px;line-height:1}
 .note-group > .note-edit{margin:0 10px 10px}
 .note-review h3{font-size:14px;margin:12px 0}
-.note-review-table{overflow-x:auto}
+.review-disclosure>summary{display:flex;align-items:center;justify-content:space-between;cursor:pointer;font-weight:600}
+.review-disclosure>summary::after{content:'▼';color:var(--tx3);font-size:13px}
+.review-disclosure[open]>summary::after{content:'▲'}
+.review-disclosure[open]>summary{margin-bottom:10px}
+.rev-topic-row .rev-inp{min-width:120px}
+.rev-topic-name{overflow-wrap:anywhere}
+.note-review-table{overflow:auto;max-height:min(320px,55dvh);overscroll-behavior:contain}
+.note-review-table thead th{position:sticky;top:0;background:var(--bg2);z-index:1}
+.note-review-table tbody tr{height:70px}
 .note-review-table table{width:100%;min-width:460px;border-collapse:collapse;font-size:12px}
 .note-review-table th,.note-review-table td{padding:9px;text-align:left;vertical-align:top;border-bottom:1px solid var(--br2)}
 .note-review-table th[scope="row"]{width:32%;overflow-wrap:anywhere}
