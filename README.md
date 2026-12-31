@@ -2,6 +2,24 @@
 
 Open gate2027.html in your usual browser. Keep the files together. The app stores notes in IndexedDB and other records in localStorage. Opening a clone from another path or profile may show an empty dashboard. Git stores code only and does not back up study data.
 
+## Study shortcuts
+
+Use Search or Ctrl+K (Cmd+K on Mac) for notes, syllabus topics, scheduled topics and resources. Notes automatically save one draft per tab in session storage. Reload in the same tab to recover. Save explicitly before closing the tab or switching devices. Drafts stay out of backups and sync. A changed or missing original can only be saved as a new note.
+
+The header dot follows cloud sync. Green means synced, amber means pending, offline, review or reload needed, and red means conflict or error. See Settings for details.
+
+The revision queue places overdue items first. Within each group, low confidence (latest recorded rating 1 or 2 out of 5) comes first, then Very Important notes, then other items. Earlier due dates break ties. Scheduling and completion dates stay unchanged.
+
+The dashboard covers today and six preceding local days. Time uses saved timer seconds only. PYQs come from Master Tracker Daily entries. Accuracy uses attempts with recorded correct counts. Needs practice flags subjects below 70% across at least five scored attempts, mock weak areas and mock scores below 70% entered as OS: 2/8, DBMS: 6/10. Only dated revision completions count.
+
+## Daily notifications
+
+Under Revision, set the local time, activity minutes (default 25) and snooze minutes (default 10). Turn on screen popups. Keep the tracker open. Sleeping devices and background tabs may delay alerts. When reopened, the tracker shows unfinished reminders due today. Sound and system notifications depend on browser permissions. Multiple open tabs or devices may each alert.
+
+Start runs a separate countdown without changing the study log. Stop and expiry leave the activity unfinished. Choose Done today to finish. Remind me later allows three postponements before local midnight. Click the title to fold a prompt. A timer crossing midnight continues until expiry or the next scheduled occurrence, whichever comes first. The new day has its own completion and snooze allowance.
+
+Reminder settings and one current state per activity use the existing backup and optional sync workflow. Changes on another device take effect after sync. Use the same time zone across devices for consistent daily scheduling.
+
 ## Optional private cloud sync
 
 The tracker stays local until the owner signs in and approves sync on that device. [Supabase setup](supabase/SETUP.md) covers the single-owner migration, device approval, automatic sync and synthetic PostgreSQL test.

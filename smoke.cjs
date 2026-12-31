@@ -149,7 +149,10 @@ const path=require('node:path');
    ls('g27_master_v1',{subjects:{},Daily:[{date:todayKey(),subject:'cd',attempt:4,correct:3,legacy:{keep:true}}]});
   },legacy);
   await p.reload();
-  await tab('Master tracker');await click('Reports');
+  await tab('Master tracker');
+  assert.deepEqual(await p.locator('.master .switches button').allTextContents(),['Lectures','Daily','PYQs','Revision','Mocks']);
+  // Exercise the retained report calculations without exposing a navigation button.
+  await p.evaluate(()=>{masterView='Reports';render()});
   assert.match(await p.locator('.main').innerText(),/Unlogged scheduled days/);
   assert.equal(await p.locator('.main td').filter({hasText:/^75%$/}).count(),2);
   await click('Daily');

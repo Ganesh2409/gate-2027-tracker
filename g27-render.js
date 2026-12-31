@@ -10,6 +10,7 @@ function renderNav(){
     div('nav-top',[
       el('button','ico',[svgIco('refresh')],{onClick:()=>{QI=(QI+1)%QUOTES.length;document.querySelector('.nav-quote').textContent=QUOTES[QI]}}),
       div('nav-quote',[motto]),
+      el('button','cal-icon-btn quick-find',['Search'],{title:'Search tracker (Ctrl+K)','aria-keyshortcuts':'Control+k Meta+k',onClick:openQuickFind}),
       el('button','ico',[svgIco(DARK?'sun':'moon')],{onClick:()=>{DARK=!DARK;ls('g27_dark',DARK);document.getElementById('root').className=DARK?'dk':'';document.body.classList.toggle('dk',DARK);render()}}),
     ]),
     div('nav-stats',[
@@ -25,8 +26,159 @@ function renderNav(){
 
 function renderTabs(){
   const tabs=[['dashboard','Dashboard'],['master','Master tracker'],['today','Today'],['revision','📅 Revision'],['calendar','🗓 Calendar'],['phases','Phases'],['notes','Notes'],['gaps','Archived gaps'],['resources','Resources'],['settings','Settings']];
-  return div('tabs',tabs.map(([id,label])=>el('button','tab'+(TAB===id?' on':''),[label],{onClick:()=>{if(TAB==='notes'&&id!==TAB&&noteDirty()&&!confirm('Leave Notes? The unsaved draft stays here until reload.'))return;TAB=id;ls('g27_tab',id);render()}})));
+  return div('tabs',tabs.map(([id,label])=>el('button','tab'+(TAB===id?' on':''),[label],{onClick:()=>{if(TAB==='notes'&&id!==TAB&&noteDirty()&&!confirm('Leave Notes? Your draft stays in this tab.'))return;TAB=id;ls('g27_tab',id);render()}})));
 }
+
+const priorityCache=new WeakMap();
+function difficulty(plan){
+  if(!plan)return 0;
+  if(priorityCache.has(plan))return priorityCache.get(plan);
+  const last=plan?.steps.filter(s=>Number.isInteger(s.result?.confidence))
+    .sort((a,b)=>b.result.completedOn.localeCompare(a.result.completedOn)||b.day-a.day)[0];
+  const value=last&&last.result.confidence<=2?2:plan.card?.category==='important'?1:0;
+  priorityCache.set(plan,value);
+  return value;
+}
+function priorityHint(plan){
+  const label=['','Very important','Low confidence'][difficulty(plan)];
+  return label?div('cal-item-meta priority-hint',[label]):null;
+}
+function priorityOrder(a,b,today){
+  const x=a.dueDate||a.date,y=b.dueDate||b.date;
+  return Number(y<today)-Number(x<today)||difficulty(b.plan)-difficulty(a.plan)||x.localeCompare(y);
+}
+
+function weeklyOverview(){
+  const today=todayKey(),start=studyDatePlus(today,-6);
+  const within=date=>date>=start&&date<=today;
+  const db=readMaster()||{Daily:[],Mocks:[],subjects:{}};
+  const logs=db.Daily.filter(r=>within(r.date));
+  const numeric=n=>Number.isFinite(n)&&n>=0;
+  const attempts=logs.filter(r=>numeric(r.attempt));
+  const scored=attempts.filter(r=>r.attempt>0&&numeric(r.correct)&&r.correct<=r.attempt);
+  const ratio=(right,total)=>total?Math.round(100*right/total)+'%':'—';
+  const accuracy=rows=>ratio(sumField(rows,'correct'),sumField(rows,'attempt'));
+  let seconds=0;
+  for(let i=0;i<7;i++){
+    const value=lg('g27_total_'+studyDatePlus(today,-i));
+    if(numeric(value))seconds+=value;
+  }
+  const history=calendarRevisionHistory(revisionPlans(readNotesForRevision()));
+  const metrics=[
+    ['Timer',Math.floor(seconds/3600)+'h '+Math.floor(seconds%3600/60)+'m'],
+    ['Daily PYQs',sumField(attempts,'attempt')],
+    ['Accuracy',accuracy(scored)],
+    ['Revisions',history.filter(r=>within(r.completedOn)).length]
+  ];
+  const card=div('card weekly-overview',[div('ct',['Last 7 days · '+fmtDate(start)+' – '+fmtDate(today)]),
+    div('week-grid',metrics.map(([label,value])=>div('',[el('strong','',[String(value)]),div('cal-item-meta',[label])])) )]);
+  if(sumField(scored,'attempt')<sumField(attempts,'attempt'))
+    card.append(div('cal-item-meta',['Accuracy covers '+sumField(scored,'attempt')+' scored PYQs.']));
+  const signals=[];
+  for(const id of new Set(scored.map(r=>r.subject))){
+    const rows=scored.filter(r=>r.subject===id),total=sumField(rows,'attempt');
+    if(total>=5&&sumField(rows,'correct')<total*.7)
+      signals.push(calSubjectName(id)+' · '+accuracy(rows)+' across '+total+' PYQs');
+  }
+  for(const m of Array.isArray(db.Mocks)?db.Mocks:[]){
+    if(!within(m?.date))continue;
+    if(typeof m.weak==='string'&&m.weak.trim())signals.push(String(m.title)+' · '+m.weak.trim());
+    if(typeof m.breakdown!=='string')continue;
+    for(const part of m.breakdown.split(/[,;\n]/)){
+      const match=part.match(/^\s*([^:=]+?)\s*[:=]\s*(-?\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*$/);
+      if(match&&+match[3]>0&&+match[2]<.7*match[3])signals.push(match[1]+' · '+match[2]+'/'+match[3]+' in '+String(m.title));
+    }
+  }
+  if(signals.length)card.append(el('details','week-focus',[el('summary','',['Needs practice · '+signals.length]),
+    ...signals.map(t=>div('cal-item-title',[t]))]));
+  return card;
+}
+
+function searchableContent(doc){
+  if(typeof doc==='string')return doc;
+  const stack=[doc],parts=[];
+  while(stack.length){
+    const node=stack.pop();
+    if(typeof node?.text==='string')parts.push(node.text);
+    if(typeof node?.attrs?.latex==='string')parts.push(node.attrs.latex);
+    if(Array.isArray(node?.content))for(let i=node.content.length-1;i>=0;i--)stack.push(node.content[i]);
+  }
+  return parts.join(' ');
+}
+function openQuickFind(){
+  if(document.querySelector('dialog[open]'))return;
+  const input=el('input','search-inp',[],{type:'search',placeholder:'Search notes, topics and resources','aria-label':'Search tracker'});
+  const results=div('find-results');
+  const dialog=el('dialog','quick-dialog',[div('search-row',[input,btn('cal-icon-btn','Close',()=>dialog.close())]),results],{'aria-label':'Search tracker'});
+  const source=readNotesForRevision(),entries=[];
+  function add(type,name,body,run){
+    entries.push({type,name,text:(name+' '+body).toLowerCase(),run});
+  }
+  for(const card of source?.cards||[]){
+    if(!card)continue;
+    add('Note',String(card.title||'Untitled'),[searchableContent(card.content),card.topicTags,card.subject,noteSubjects.get(card.subject)].join(' '),()=>{
+      dialog.close();pendingNote=JSON.stringify(card);TAB='notes';ls('g27_tab',TAB);render();
+    });
+  }
+  const plans=revisionPlans();
+  const scheduled=new Set(plans.map(p=>p.subj+'::'+p.topic));
+  for(const plan of plans){
+    const name=calSubjectName(plan.subj)+' · '+plan.topic;
+    add('Topic',name,plan.subj,()=>{
+      results.replaceChildren(btn('cal-icon-btn','Back to results',search),el('h3','',[name]));
+      for(const step of plan.steps){
+        const status=step.done?'Completed '+(step.result?fmtDate(step.result.completedOn):'· date unknown'):'Due '+fmtDate(step.dueDate);
+        const row=div('cal-item',['D'+reviewOffset(step.day)+' · '+status]);
+        if(!step.done&&step.dueDate<=todayKey())row.append(btn('cal-icon-btn','Complete',()=>{dialog.close();completeScheduledRevision(plan,step.day)}));
+        results.append(row);
+      }
+    });
+  }
+  for(const phase of PHASES)for(const subject of getPhaseSubjects(phase)){
+    subject.topics.forEach((topic,index)=>{
+      if(scheduled.has(subject.id+'::'+topic.n))return;
+      add('Topic',subject.name+' · '+topic.n,subject.id,()=>{
+        if(noteDirty()&&!confirm('Leave Notes? Your draft stays in this tab.'))return;
+        dialog.close();EXP=phase.id;EXS=subject.id;TAB='phases';ls('g27_tab',TAB);render();
+        const target=document.querySelectorAll('.sbody .tpc')[index];
+        if(target){target.tabIndex=-1;target.focus();target.scrollIntoView({block:'center'})}
+      });
+    });
+  }
+  for(const item of resourceLibrary().rows||[]){
+    const url=resourceURL(item.url);
+    add('Resource',String(item.name||item.url||'Untitled'),[item.desc,item.url,item.subject,item.topic].join(' '),
+      url?()=>window.open(url,'_blank','noopener,noreferrer'):null);
+  }
+  function search(){
+    const q=input.value.trim().toLowerCase();
+    const matches=entries.filter(e=>e.text.includes(q));
+    results.replaceChildren(div('cal-item-meta',[matches.length+' results']));
+    let index=0;
+    function more(){
+      const end=Math.min(index+25,matches.length);
+      while(index<end){
+        const e=matches[index++];
+        const row=btn('find-row',e.type+' · '+e.name+(e.run?'':' · Unsafe link'),e.run||(()=>{}));
+        row.disabled=!e.run;results.append(row);
+      }
+      if(index<matches.length){
+        const next=btn('cal-icon-btn','More',()=>{next.remove();more()});
+        results.append(next);
+      }
+    }
+    more();results.scrollTop=0;
+  }
+  input.oninput=search;
+  input.onkeydown=e=>{if(e.key==='Enter')results.querySelector('.find-row')?.click()};
+  dialog.onclose=()=>dialog.remove();
+  document.body.append(dialog);search();dialog.showModal();input.focus();
+}
+window.addEventListener('keydown',e=>{
+  if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='k'&&!e.defaultPrevented){
+    e.preventDefault();openQuickFind();
+  }
+});
 
 // ── TIMER ─────────────────────────────────────────────────────
 function renderTimer(){
@@ -75,7 +227,7 @@ function renderTiles(){
 
   const revTiles=getRevisionActions().map(action=>({
     id:'revision_'+revisionToken(action.plan,action.day),label:'Revise: '+action.plan.topic,
-    desc:'Day '+reviewOffset(action.day)+' · Quick review + '+(prefs.practice||5)+' PYQs',action
+    desc:(action.overdue?'Overdue · ':'')+'Day '+reviewOffset(action.day)+' · Quick review + '+(prefs.practice||5)+' PYQs',action
   }));
 
   const list=div('tile-list');
@@ -172,7 +324,7 @@ function renderDashboard(){
   ]):null;
 
   return div('',[
-    modeBanner,renderStudyTarget(),reviewPanel(true),masterPanel(true),
+    modeBanner,renderStudyTarget(),weeklyOverview(),masterPanel(true),
     renderDrillMode(),renderPYQTracker(),doNextCard,forgottenAlert,
     renderHeatmap(),renderSessionHistory(),
   ].filter(Boolean));
@@ -225,7 +377,7 @@ function calRevisionItemsForDate(dateStr,plans=revisionPlans(readNotesForRevisio
   subjects.forEach(item=>{
     if(item.dueDate===dateStr || dateStr===today&&item.overdue)out.push(item);
   });
-  return out.sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||a.subj.localeCompare(b.subj)||a.topic.localeCompare(b.topic)||a.day-b.day);
+  return out.sort((a,b)=>priorityOrder(a,b,today)||a.subj.localeCompare(b.subj)||a.topic.localeCompare(b.topic)||a.day-b.day);
 }
 function completeScheduledRevision(plan,day){
   const confidence=window.prompt('Confidence after revision (optional): 1 = low, 5 = strong. Leave blank to skip.','');
@@ -241,6 +393,7 @@ function calRevisionRow(item){
   const shown=item.kind==='subject'?stage:'D'+reviewOffset(item.day);
   const row=div('cal-item',[div('cal-item-main',[
     div('cal-item-title',[calSubjectName(item.subj)+' · '+item.topic]),
+    priorityHint(item.plan),
     div('cal-item-meta',[(item.carried?'Carried from ':item.overdue?'Overdue · Scheduled for ':'Scheduled for ')+fmtDate(item.dueDate)+' · '+reviewTasks[stage]])
   ]),div('cal-chip'+(item.done?' done':item.overdue?' missed':''),[shown])]);
   if(item.done)row.append(div('cal-item-meta',[item.completedOn?'Completed '+fmtDate(item.completedOn):'Completed · date unknown']));
@@ -329,39 +482,38 @@ function renderCalendar(){
   header.appendChild(grid);const legend=div('cal-legend');[['cal-dot study','Study history'],['cal-dot revision',intervals.map(d=>'D'+d).join(' / ')+' revision'],['cal-dot event','Upcoming event'],['cal-dot done','Completed event']].forEach(([cls,label])=>{const item=div('');item.appendChild(el('span',cls));item.appendChild(document.createTextNode(label));legend.appendChild(item);});header.appendChild(legend);wrap.appendChild(header);
   const selected=calStudySummary(CAL_SELECTED);const dayEvents=evs.filter(e=>e.date===CAL_SELECTED).sort((a,b)=>(a.time||'').localeCompare(b.time||''));
   const details=div('card',[div('ct',['Selected day']),div('cal-month',[new Date(CAL_SELECTED+'T12:00:00').toLocaleDateString('en-IN',{weekday:'long',day:'numeric',month:'long',year:'numeric'})])]);
+  const past=CAL_SELECTED<today;
+  const items=past?history.filter(r=>r.completedOn===CAL_SELECTED):
+    calendarRemindersForDate(CAL_SELECTED,reminders,today).filter(r=>!r.done);
+  details.append(el('h3','ct',[(past?'Completed revisions':'Revision reminders')+' · '+items.length],{id:'calendar-revision-reminders',tabindex:'-1'}));
+  for(const r of items){
+    const row=div('cal-item'+(past?' completed-revision':''),[
+      div('cal-item-title',[calSubjectName(r.subj)+' · '+r.topic]),div('cal-chip',[revisionLabel(r)])
+    ]);
+    if(past)row.append(div('cal-item-meta',[fmtDate(r.completedOn)]));
+    else if(CAL_SELECTED===today)row.append(btn('cal-icon-btn','Complete',()=>r.kind==='subject'?openSubjectReview(r.subj):completeScheduledRevision(r.plan,r.day)));
+    details.append(row);
+  }
+  if(!items.length)details.append(div('cal-empty',[past?'No dated completions.':'No pending revisions.']));
+  const study=el('details','note-group',[el('summary','',['Study & events'])]);
   const datedStudy=plans.filter(plan=>plan.base===CAL_SELECTED);
-  if(selected.dailyNote)details.append(div('cal-item',[div('cal-item-main',[
+  if(selected.dailyNote)study.append(div('cal-item',[div('cal-item-main',[
     div('cal-item-title',['Daily note']),div('note-card-body',[selected.dailyNote])
   ])]));
-  for(const plan of datedStudy)details.append(div('cal-item',[div('cal-item-title',[
+  for(const plan of datedStudy)study.append(div('cal-item',[div('cal-item-title',[
     calSubjectName(plan.subj)+' · '+plan.topic+' · '+(plan.kind==='note'?'Note saved':'Topic studied')
   ])]));
   for(const r of dailyActivity(CAL_SELECTED)){
     const fields=[r.lectures!=null?r.lectures+' lectures':'',r.hours!=null?r.hours+' h':'',r.attempt!=null?r.attempt+' PYQs':'',r.revision==='Yes'?'Revised':'',r.notes==='Yes'?'Notes updated':''];
-    details.append(div('cal-item',[div('cal-item-main',[div('cal-item-title',[calSubjectName(r.subject)+' / Daily']),div('cal-item-meta',[fields.filter(Boolean).join(', ')])])]));
+    study.append(div('cal-item',[div('cal-item-main',[div('cal-item-title',[calSubjectName(r.subject)+' / Daily']),div('cal-item-meta',[fields.filter(Boolean).join(', ')])])]));
   }
-  if(selected.logs.length){selected.logs.forEach((log,i)=>{const row=div('cal-item');const main=div('cal-item-main',[div('cal-item-title',[log.subjectName||calSubjectName(log.subject)]),div('cal-item-meta',[[log.activity,log.topic,log.minutes?log.minutes+' min':''].filter(Boolean).join(' · ')])]);row.appendChild(main);row.appendChild(btn('cal-icon-btn','×',()=>{const all=calLogs();all[CAL_SELECTED]=(all[CAL_SELECTED]||[]).filter((_,j)=>j!==i);if(!all[CAL_SELECTED].length)delete all[CAL_SELECTED];ls('g27_calendar_logs',all);render();}));details.appendChild(row);});}
-  if(selected.mins||Object.values(selected.wins).some(Boolean)||selected.tiles){const meta=div('cal-item-meta',['Existing tracker record: '+(selected.mins?selected.mins+' minutes timer time':'')+(Object.values(selected.wins).some(Boolean)?' · '+Object.values(selected.wins).filter(Boolean).length+' daily wins':'')+(selected.tiles?' · '+selected.tiles+' tasks completed':'')]);details.appendChild(meta);}
-  for(const event of dayEvents)details.append(div('cal-item',[div('cal-item-main',[
+  if(selected.logs.length){selected.logs.forEach((log,i)=>{const row=div('cal-item');const main=div('cal-item-main',[div('cal-item-title',[log.subjectName||calSubjectName(log.subject)]),div('cal-item-meta',[[log.activity,log.topic,log.minutes?log.minutes+' min':''].filter(Boolean).join(' · ')])]);row.appendChild(main);row.appendChild(btn('cal-icon-btn','×',()=>{const all=calLogs();all[CAL_SELECTED]=(all[CAL_SELECTED]||[]).filter((_,j)=>j!==i);if(!all[CAL_SELECTED].length)delete all[CAL_SELECTED];ls('g27_calendar_logs',all);render();}));study.appendChild(row);});}
+  if(selected.mins||Object.values(selected.wins).some(Boolean)||selected.tiles){const meta=div('cal-item-meta',['Existing tracker record: '+(selected.mins?selected.mins+' minutes timer time':'')+(Object.values(selected.wins).some(Boolean)?' · '+Object.values(selected.wins).filter(Boolean).length+' daily wins':'')+(selected.tiles?' · '+selected.tiles+' tasks completed':'')]);study.appendChild(meta);}
+  for(const event of dayEvents)study.append(div('cal-item',[div('cal-item-main',[
     div('cal-item-title',[event.title]),
     div('cal-item-meta',[[event.done?'Completed event':'Scheduled event',event.time,event.type,event.notes].filter(Boolean).join(' · ')])
   ])]));
-  const completed=history.filter(event=>event.completedOn===CAL_SELECTED);
-  if(!selected.has&&!datedStudy.length&&!completed.length)details.appendChild(div('cal-empty',['No study activity recorded for this date.']));
-  if(completed.length){
-    details.append(div('ct',['Completed revisions · '+completed.length]));
-    for(const event of completed)details.append(div('cal-item completed-revision',[
-      div('cal-item-title',[calSubjectName(event.subj)+' · '+event.topic]),
-      div('cal-item-meta',[[event.kind==='subject'?'R'+event.day:'Revision '+(REV_DAYS.indexOf(event.day)+1),
-        validStudyDate(event.dueDate)?'Scheduled '+fmtDate(event.dueDate):'',
-        Number.isInteger(event.confidence)?'Confidence '+event.confidence+'/5':'',
-        Number.isInteger(event.questionsSolved)?event.questionsSolved+' questions solved':''].filter(Boolean).join(' · ')])
-    ]));
-  }
-  const dayRevisions=calendarRemindersForDate(CAL_SELECTED,reminders,today);
-  details.append(el('h3','ct',['Revision reminders · '+dayRevisions.length],{id:'calendar-revision-reminders',tabindex:'-1'}));
-  if(dayRevisions.length)dayRevisions.forEach(r=>details.append(calRevisionRow(r)));
-  else details.append(div('cal-empty',['No revisions scheduled or carried over on this date.']));
+  if(study.childElementCount>1)details.append(study);
   wrap.appendChild(details);return wrap;
 }
 
@@ -645,14 +797,60 @@ const noteSubjects=new Map([['general','General'],...REV_SUBJECTS_LIST.map(s=>[s
 const importance=new Map([['unsorted','Normal'],['good','📌 Good to Remember'],['important','⭐ Very Important']]);
 const noteFilters={subject:'',category:'',topic:''};
 const expandedNoteSubjects=new Set();
-const expandedReviewWeeks=new Set();
+const reviewView={stage:'Today',query:'',page:0};
 const emptyNote=()=>({subject:'general',category:'unsorted',topics:'',editing:null});
 let noteDraft=emptyNote(),noteSaving=false;
+const draftKey='tracker:note-draft:1';
+let draftTimer,draftMessage='',draftChecked=false,pendingNote=null;
+function draftStatus(message){
+  draftMessage=message;
+  const label=document.querySelector('#draft-status');
+  if(label)label.textContent=message;
+}
+function flushDraft(){
+  clearTimeout(draftTimer);
+  if(!noteDirty()||!draftChecked)return;
+  const {subject,category,topics,editing}=noteDraft;
+  try{
+    sessionStorage.setItem(draftKey,JSON.stringify({subject,category,topics,title:NOTE_TITLE,content:NOTE_CONTENT,
+      original:editing?editing.source.cards[editing.index]:null,detached:!!noteDraft.detached}));
+    draftStatus('Draft saved in this tab');
+  }catch{draftStatus('Draft storage unavailable. Save manually.')}
+}
+function changedDraft(){
+  noteDraft.dirty=true;
+  draftStatus('Saving draft…');
+  clearTimeout(draftTimer);
+  draftTimer=setTimeout(flushDraft,350);
+}
+function forgetDraft(){
+  clearTimeout(draftTimer);
+  try{sessionStorage.removeItem(draftKey);draftStatus('')}
+  catch{draftStatus('Could not clear draft storage')}
+}
+function restoreDraft(source){
+  if(draftChecked)return;
+  draftChecked=true;
+  try{
+    const d=JSON.parse(sessionStorage.getItem(draftKey));
+    if(!d)return;
+    if(![d.title,d.topics,d.subject,d.category].every(v=>typeof v==='string'))throw Error();
+    richNotes.validate(d.content);
+    const matches=d.original?source.cards.flatMap((c,i)=>JSON.stringify(c)===JSON.stringify(d.original)?[i]:[]):[];
+    const editing=matches.length===1?{index:matches[0],source}:null;
+    NOTE_TITLE=d.title;NOTE_CONTENT=d.content;
+    noteDraft={subject:d.subject,category:d.category,topics:d.topics,editing,dirty:true,detached:!!d.detached||!!d.original&&!editing};
+    draftStatus('Draft restored');
+  }catch{draftStatus('Draft unavailable. Check browser storage.')}
+}
+window.addEventListener('pagehide',flushDraft);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)flushDraft()});
 function noteDirty(){
   if(noteDraft.editing)return !!noteDraft.dirty;
   return !!(NOTE_TITLE||NOTE_CONTENT||noteDraft.topics||noteDraft.dirty);
 }
 window.addEventListener('beforeunload',event=>{
+  flushDraft();
   if(noteDirty()||noteSaving){event.preventDefault();event.returnValue=''}
 });
 
@@ -676,6 +874,7 @@ function renderNotes(){
   let source;
   try{source=noteStore.read()}catch{return div('card',['Could not read this note collection.'])}
   const {cards}=source;
+  restoreDraft(source);
   if(cards.some(r=>!r||typeof r!=='object'||Array.isArray(r)))
     return div('card',['Could not read saved notes.']);
   const noteText=v=>v==null?'':typeof v==='string'?v:JSON.stringify(v);
@@ -706,7 +905,7 @@ function renderNotes(){
     select.value=model[field];
     select.onchange=()=>{
       model[field]=select.value;
-      if(all)render();else noteDraft.dirty=true;
+      if(all)render();else changedDraft();
     };
     return el('label','',[label,select]);
   }
@@ -716,6 +915,7 @@ function renderNotes(){
     catch(error){alert(error.message||'Could not save notes. Check browser storage.');return false}
   }
   function clearDraft(){
+    forgetDraft();
     richNotes.clear();NOTE_TITLE='';NOTE_CONTENT='';noteDraft=emptyNote();
   }
   async function saveNote(){
@@ -744,7 +944,7 @@ function renderNotes(){
     clearDraft();render();
   }
   const tagInput=el('input','',[],{placeholder:'Pointers, Recursion',value:noteDraft.topics});
-  tagInput.oninput=()=>{noteDraft.topics=tagInput.value;noteDraft.dirty=true};
+  tagInput.oninput=()=>{noteDraft.topics=tagInput.value;changedDraft()};
   const searchBar=(()=>{
     const row=div('search-row');
     const inp=document.createElement('input');
@@ -766,15 +966,17 @@ function renderNotes(){
 
   const writeCard=div('card',[
     div('ct',[noteDraft.editing?'Edit Note':'Write a Note']),
-    (()=>{const i=document.createElement('input');i.type='text';i.className='note-title-inp';i.placeholder='Note title (e.g. DBMS — BCNF rules)';i.value=NOTE_TITLE;i.oninput=e=>{NOTE_TITLE=e.target.value;noteDraft.dirty=true};return i})(),
-    richNotes.mount(NOTE_CONTENT,doc=>{NOTE_CONTENT=doc;noteDraft.dirty=true},saveNote),
+    (()=>{const i=document.createElement('input');i.type='text';i.className='note-title-inp';i.placeholder='Note title (e.g. DBMS — BCNF rules)';i.value=NOTE_TITLE;i.oninput=e=>{NOTE_TITLE=e.target.value;changedDraft()};return i})(),
+    richNotes.mount(NOTE_CONTENT,doc=>{NOTE_CONTENT=doc;changedDraft()},saveNote),
     div('note-fields',[
       dropdown('Subject',noteSubjects,noteDraft,'subject'),
       dropdown('Importance',importance,noteDraft,'category'),
       el('label','',['Topics (comma-separated)',tagInput])
     ]),
-    btn('note-save-btn',noteDraft.editing?'Save changes':'Save Note',saveNote),
-    noteDraft.editing&&btn('note-edit','Cancel',()=>{if(!noteDirty()||confirm('Discard unsaved changes?')){clearDraft();render()}})
+    noteDraft.detached&&div('warn',['Original changed or missing. Saving creates a new note.']),
+    btn('note-save-btn',noteDraft.editing?'Save changes':noteDraft.detached?'Save as new note':'Save Note',saveNote),
+    btn('note-edit',noteDraft.editing?'Cancel':'Discard draft',()=>{if(!noteDirty()||confirm('Discard unsaved changes?')){clearDraft();render()}}),
+    el('span','cal-item-meta',[draftMessage],{id:'draft-status',role:'status'})
   ]);
 
   writeCard.inert=noteSaving;
@@ -788,6 +990,7 @@ function renderNotes(){
       if(noteSaving||noteDirty()&&!confirm('Discard current draft?'))return;
       try{richNotes.validate(card.content)}catch{return alert('Unsupported document. Original preserved.')}
       reader.close();
+      forgetDraft();
       richNotes.clear();
       NOTE_TITLE=noteText(card.title);NOTE_CONTENT=card.content?.type==='doc'?card.content:noteText(card.content);
       noteDraft={editing:{index,source},subject:subjectOf(card),category:categoryOf(card),topics:topicsOf(card).join(', ')};
@@ -898,58 +1101,70 @@ function renderNotes(){
   }
   refreshLibrary();
 
+  if(pendingNote){
+    const index=cards.findIndex(c=>JSON.stringify(c)===pendingNote);
+    pendingNote=null;
+    if(index>=0)queueMicrotask(()=>{if(reader.isConnected)openNote(cards[index],index)});
+    else alert('This note changed. Search again.');
+  }
   return div('',[searchBar,writeCard,libCard,reader,renderNotesReview(source,openNote)]);
 }
 
+function revisionLabel(item){
+  return item.kind==='subject'?'R'+item.day:'D'+reviewOffset(item.day);
+}
 function renderNotesReview(source,openNote){
-  const today=todayKey(),weekEnd=studyDatePlus(today,6);
-  const list=revisionPlans(source).map(plan=>({plan,next:plan.steps.filter(step=>!step.done)
-    .sort((a,b)=>a.dueDate.localeCompare(b.dueDate))[0]})).filter(({next})=>next);
-  list.sort((a,b)=>a.next.dueDate.localeCompare(b.next.dueDate)||a.plan.topic.localeCompare(b.plan.topic));
-  const weeks=new Map();
-  for(const row of list){
-    const index=row.next.dueDate<=weekEnd?0:Math.floor((Date.parse(row.next.dueDate)-Date.parse(today))/604800000);
-    if(!weeks.has(index))weeks.set(index,[]);
-    weeks.get(index).push(row.plan);
+  const today=todayKey(),plans=revisionPlans(source),views=['Today',...REV_DAYS,'Completed'];
+  const groups=new Map(views.map(view=>[view,[]]));
+  const history=new Map();
+  for(const event of revisionLedger())if(event.kind!=='subject')
+    history.set(revisionToken(event,event.day),{...event,date:event.completedOn});
+  for(const plan of plans)for(const step of plan.steps){
+    const row={plan,topic:plan.topic,subj:plan.subj,day:step.day};
+    if(step.done)history.set(revisionToken(plan,step.day),{...row,date:step.result?.completedOn||''});
+    else groups.get(step.dueDate<=today?'Today':step.day).push({...row,date:step.dueDate});
   }
-  function table(plans){
-    if(!plans.length)return div('cal-empty',['Nothing due this week.']);
-    const head=el('thead','',[el('tr','',[
-      el('th','',['Note / topic'],{scope:'col'}),
-      ...REV_DAYS.map((day,i)=>el('th','',[['First','Second','Third'][i]+' · D'+reviewOffset(day)],{scope:'col'}))
-    ])]);
-    const body=el('tbody','',plans.map(plan=>el('tr','',[
-      el('th','',[
-        plan.kind==='note'?btn('note-edit',plan.topic,()=>openNote(plan.card,plan.index)):plan.topic,
-        div('cal-item-meta',[calSubjectName(plan.subj)])
-      ],{scope:'row'}),
-      ...plan.steps.map(step=>{
-        const status=step.done?(step.result?'Completed '+fmtDate(step.result.completedOn):'Completed · date unknown'):
-          step.dueDate<today?'Overdue':step.dueDate===today?'Due today':'Scheduled';
-        const cell=el('td','',[el('time','',[fmtDate(step.dueDate)],{datetime:step.dueDate}),div('cal-item-meta',[status])]);
-        if(!step.done&&step.dueDate<=today)cell.append(btn('cal-icon-btn','Complete',()=>completeScheduledRevision(plan,step.day)));
-        return cell;
-      })
-    ])));
-    return div('note-review-table',[el('table','',[head,body])]);
+  groups.set('Completed',[...history.values()]);
+  const nav=div('activity-actions'),result=div('');
+  const search=el('input','notif-title-inp',[],{type:'search',placeholder:'Search revisions', 'aria-label':'Search revisions'});
+  search.value=reviewView.query;
+  search.oninput=()=>{reviewView.query=search.value;reviewView.page=0;draw()};
+  for(const view of views){
+    const title=typeof view==='number'?'Upcoming D'+reviewOffset(view):view;
+    nav.append(btn('cal-icon-btn',title,()=>{reviewView.stage=view;reviewView.page=0;draw()}));
   }
-  const card=div('card note-review',[div('ct',['Notes & topic revisions'])]);
-  const coming=el('details','note-group',[el('summary','',['Coming week · '+fmtDate(today)+' – '+fmtDate(weekEnd)]),table(weeks.get(0)||[])]);
-  coming.open=!expandedReviewWeeks.has('coming-closed');
-  coming.ontoggle=()=>{
-    if(!coming.isConnected)return;
-    if(coming.open)expandedReviewWeeks.delete('coming-closed');else expandedReviewWeeks.add('coming-closed');
-  };
-  card.append(coming);
-  for(const [index,plans] of weeks){
-    if(!index)continue;
-    const start=studyDatePlus(today,index*7),end=studyDatePlus(start,6);
-    const week=el('details','note-group',[el('summary','',[fmtDate(start)+' – '+fmtDate(end),el('span','note-group-count',[plans.length])]),table(plans)]);
-    week.open=expandedReviewWeeks.has(start);
-    week.ontoggle=()=>{if(week.open)expandedReviewWeeks.add(start);else expandedReviewWeeks.delete(start)};
-    card.append(week);
+  function draw(){
+    const {stage,query}=reviewView,completed=stage==='Completed';
+    views.forEach((view,i)=>nav.children[i].setAttribute('aria-pressed',String(view===stage)));
+    const rows=groups.get(stage).filter(r=>(r.topic+' '+calSubjectName(r.subj)).toLowerCase().includes(query.trim().toLowerCase()))
+      .sort((a,b)=>(stage==='Today'?priorityOrder(a,b,today):(completed?-1:1)*a.date.localeCompare(b.date))||a.topic.localeCompare(b.topic));
+    const size=12,pages=Math.ceil(rows.length/size);
+    const page=reviewView.page=Math.max(0,Math.min(pages-1,reviewView.page));
+    result.replaceChildren();
+    if(!rows.length)return result.append(div('cal-empty',[query?'No matching revisions.':'No revisions here.']));
+    const head=el('thead','',[el('tr','',['Note / topic','Stage',completed?'Completed':'Due',''].map(t=>el('th','',[t])))]);
+    const body=el('tbody');
+    for(const r of rows.slice(page*size,(page+1)*size)){
+      const plan=r.plan;
+      body.append(el('tr','',[
+        el('th','',[plan?.kind==='note'?btn('note-edit',r.topic,()=>openNote(plan.card,plan.index)):r.topic,
+          div('cal-item-meta',[calSubjectName(r.subj)]),stage==='Today'?priorityHint(plan):null],{scope:'row'}),
+        el('td','',[revisionLabel(r)]),
+        el('td','',[r.date?el('time','',[fmtDate(r.date)],{datetime:r.date}):'Date unknown',
+          !completed&&r.date<today?div('cal-item-meta',['Overdue']):null]),
+        el('td','',[stage==='Today'?btn('cal-icon-btn','Complete',()=>completeScheduledRevision(plan,r.day)):null])
+      ]));
+    }
+    result.append(div('note-review-table',[el('table','',[head,body])]));
+    if(pages>1){
+      const prev=btn('cal-icon-btn','Previous',()=>{reviewView.page--;draw()});
+      const next=btn('cal-icon-btn','Next',()=>{reviewView.page++;draw()});
+      prev.disabled=!page;next.disabled=page===pages-1;
+      result.append(div('activity-actions',[prev,(page+1)+' / '+pages,next]));
+    }
   }
-  return card;
+  draw();
+  return div('card note-review',[div('ct',['Notes & topic revisions']),nav,search,result]);
 }
 
 // ── REVISION TAB ───────────────────────────────────────────────
@@ -959,10 +1174,29 @@ function renderRevision(){
   const manualPlans=new Map(revisionPlans().filter(plan=>plan.records.some(ref=>ref.kind==='manual')).map(plan=>[plan.key,plan]));
   const notifOn=!!(lg('g27_notif_on'));
 
- let savedNotifs=lg('g27_notifs');
- if(!Array.isArray(savedNotifs)&&localStorage.getItem('g27_notifs')!==null)
-  return div('card',['Could not read saved notifications. Your data is unchanged.']);
- if(!Array.isArray(savedNotifs)){savedNotifs=(lg('g27_notif_times')||['06:00','13:30','21:00']).map((t,i)=>({id:'n_'+Date.now()+'_'+i,time:t,title:i===0?'Morning Revision':'GATE Study Reminder'}));ls('g27_notifs',savedNotifs);}function saveNotifField(i,key,val){const arr=[...(lg('g27_notifs')||[])];if(arr[i]){arr[i][key]=val;ls('g27_notifs',arr);}}function buildTimeSelect(i,n){const t12=to12h(n.time||'09:00');const wrap=div('notif-time-12');const hour=document.createElement('select');hour.className='notif-time-sel';for(let h=1;h<=12;h++){const o=document.createElement('option');o.value=String(h);o.textContent=String(h).padStart(2,'0');if(String(h)===t12.hour)o.selected=true;hour.appendChild(o);}const minute=document.createElement('select');minute.className='notif-time-sel';for(let m=0;m<60;m+=5){const mm=String(m).padStart(2,'0');const o=document.createElement('option');o.value=mm;o.textContent=mm;if(mm===t12.minute)o.selected=true;minute.appendChild(o);}const ampm=document.createElement('select');ampm.className='notif-time-sel';['AM','PM'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;if(v===t12.ampm)o.selected=true;ampm.appendChild(o);});function update(){saveNotifField(i,'time',from12h(hour.value,minute.value,ampm.value));}hour.onchange=update;minute.onchange=update;ampm.onchange=update;wrap.appendChild(hour);wrap.appendChild(document.createTextNode(':'));wrap.appendChild(minute);wrap.appendChild(ampm);return wrap;}const notifCard=div('notif-card',[div('ct',['📣 Daily Notifications']),...savedNotifs.map((n,i)=>{const row=div('notif-compact-row');const title=document.createElement('input');title.type='text';title.className='notif-title-inp';title.placeholder='Notification title';title.value=n.title||'';title.oninput=e=>saveNotifField(i,'title',e.target.value);const rm=document.createElement('button');rm.className='notif-rm';rm.textContent='×';rm.title='Delete notification';rm.onclick=()=>{const arr=[...(lg('g27_notifs')||[])];arr.splice(i,1);ls('g27_notifs',arr);render();};row.appendChild(title);row.appendChild(buildTimeSelect(i,n));row.appendChild(rm);return row;}),(()=>{const b=document.createElement('button');b.className='btn btn-gh';b.style.cssText='font-size:12px;padding:7px 14px;margin-top:10px';b.textContent='+ Add Notification';b.onclick=()=>{const arr=[...(lg('g27_notifs')||[])];arr.push({id:'n_'+Date.now(),time:'09:00',title:'GATE Study Reminder'});ls('g27_notifs',arr);render();};return b})(),div('notif-footer',[(()=>{const tog=document.createElement('button');tog.className='tog '+(notifOn?'on':'off');const knob=div('tog-knob');tog.appendChild(knob);tog.onclick=()=>{const newState=!notifOn;ls('g27_notif_on',newState);ensureAudio();playKrishnaFlute();if(newState&&'Notification'in window&&Notification.permission==='default'){Notification.requestPermission().then(()=>{showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');render();});}else if(newState){showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');}render();};return tog})(),(()=>{const l=div('notif-lbl');l.textContent=notifOn?'Screen popup ON':'Tap to enable screen popups';return l})()])]);
+ let savedNotifs=dailyReminders();
+ const unreadable=(localStorage.getItem('g27_notifs')!==null&&!Array.isArray(lg('g27_notifs')))||
+   savedNotifs.some(n=>!n||typeof n!=='object'||typeof n.time!=='string');
+ if(unreadable)savedNotifs=[];
+ function changeReminders(change){
+   const arr=dailyReminders();
+   if(JSON.stringify(arr)!==JSON.stringify(savedNotifs))return alert('Reminders changed. Reopen Revision before editing.');
+   change(arr);
+   ls('g27_notifs',arr);
+   savedNotifs=arr;
+   checkNotifTime();
+ }
+ function saveNotifField(i,key,val){changeReminders(arr=>{arr[i][key]=val})}
+ function minutesField(i,n,key,label){
+   const input=el('input','notif-title-inp',[],{type:'number',min:1,max:1440,required:'','aria-label':label});
+   input.value=reminderMinutes(n,key);
+   input.onchange=()=>{
+     if(input.checkValidity())saveNotifField(i,key,input.valueAsNumber);
+     else input.value=reminderMinutes(savedNotifs[i],key);
+   };
+   return el('label','cal-item-meta',[label,input]);
+ }
+ function buildTimeSelect(i,n){const t12=to12h(n.time||'09:00');const wrap=div('notif-time-12');const hour=document.createElement('select');hour.className='notif-time-sel';for(let h=1;h<=12;h++){const o=document.createElement('option');o.value=String(h);o.textContent=String(h).padStart(2,'0');if(String(h)===t12.hour)o.selected=true;hour.appendChild(o);}const minute=document.createElement('select');minute.className='notif-time-sel';for(let m=0;m<60;m++){const mm=String(m).padStart(2,'0');const o=document.createElement('option');o.value=mm;o.textContent=mm;if(mm===t12.minute)o.selected=true;minute.appendChild(o);}const ampm=document.createElement('select');ampm.className='notif-time-sel';['AM','PM'].forEach(v=>{const o=document.createElement('option');o.value=v;o.textContent=v;if(v===t12.ampm)o.selected=true;ampm.appendChild(o);});function update(){saveNotifField(i,'time',from12h(hour.value,minute.value,ampm.value));}hour.onchange=update;minute.onchange=update;ampm.onchange=update;wrap.appendChild(hour);wrap.appendChild(document.createTextNode(':'));wrap.appendChild(minute);wrap.appendChild(ampm);return wrap;}const notifCard=div('notif-card',[div('ct',['📣 Daily Notifications']),...savedNotifs.map((n,i)=>{const row=div('notif-compact-row');const title=document.createElement('input');title.type='text';title.className='notif-title-inp';title.placeholder='Notification title';title.value=n.title||'';title.oninput=e=>saveNotifField(i,'title',e.target.value);const rm=document.createElement('button');rm.className='notif-rm';rm.textContent='×';rm.title='Delete notification';rm.onclick=()=>{changeReminders(arr=>arr.splice(i,1));render();};row.appendChild(title);row.appendChild(buildTimeSelect(i,n));row.appendChild(rm);row.append(div('activity-actions',[minutesField(i,n,'durationMinutes','Activity (min)'),minutesField(i,n,'snoozeMinutes','Snooze (min)')]));return row;}),(()=>{const b=document.createElement('button');b.className='btn btn-gh';b.style.cssText='font-size:12px;padding:7px 14px;margin-top:10px';b.textContent='+ Add Notification';b.onclick=()=>{changeReminders(arr=>arr.push({id:'n_'+Date.now(),time:'09:00',title:'GATE Study Reminder'}));render();};return b})(),div('notif-footer',[(()=>{const tog=document.createElement('button');tog.className='tog '+(notifOn?'on':'off');const knob=div('tog-knob');tog.appendChild(knob);tog.onclick=()=>{const newState=!notifOn;ls('g27_notif_on',newState);checkNotifTime();ensureAudio();playKrishnaFlute();if(newState&&'Notification'in window&&Notification.permission==='default'){Notification.requestPermission().then(()=>{showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');render();});}else if(newState){showScreenToast('Notifications Enabled','Screen popup + flute sound enabled.');}render();};return tog})(),(()=>{const l=div('notif-lbl');l.textContent=notifOn?'Screen popup ON':'Tap to enable screen popups';return l})()])]);
 
   const subjCards=REV_SUBJECTS_LIST.map(subj=>{
     const entries=Object.entries(manualData).filter(([k])=>k.startsWith(subj.id+'::'))
@@ -1042,7 +1276,8 @@ function renderRevision(){
     return card;
   });
 
-  return div('',[reviewPanel(false),notifCard,...subjCards].filter(Boolean));
+  const reminders=unreadable?div('card',['Could not read saved notifications. Your data is unchanged.']):notifCard;
+  return div('',[reviewPanel(false),reminders,...subjCards].filter(Boolean));
 }
 
 // ── GAPS ──────────────────────────────────────────────────────

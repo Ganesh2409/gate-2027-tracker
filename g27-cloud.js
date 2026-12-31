@@ -145,7 +145,7 @@ const gateCloud = (() => {
     drawUsage();
     if(!busy&&memory&&!usageError&&['dashboard','settings'].includes(TAB))loadUsage();
     const badge=document.querySelector('#sync-badge');
-    if(badge){badge.textContent=state+(arrival?' · New data, reload':'');badge.title=message;}
+    if(badge)paintBadge(badge);
     if(view){
       view.status.textContent=state+' · '+message;
       view.login.hidden=!!memory;
@@ -456,8 +456,15 @@ const gateCloud = (() => {
     });
     wake();
   }
+  function paintBadge(node){
+    node.textContent=state+(arrival?' · New data, reload':'');
+    node.title=message;
+    node.dataset.signal=['Error','Conflict'].includes(state)?'red':state==='Synced'&&!arrival?'green':'amber';
+  }
   function badge(){
-    return configured?el('span','',[state+(arrival?' · New data, reload':'')],{id:'sync-badge',title:message,style:'font-size:11px;margin-left:6px'}):null;
+    const node=el('span','',[],{id:'sync-badge',role:'status'});
+    paintBadge(node);
+    return node;
   }
   function showUsage(){
     drawUsage();

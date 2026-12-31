@@ -27,6 +27,27 @@ const path=require('node:path');
   await page.reload();
   await page.locator('.tabs').waitFor();
   assert.equal(await page.evaluate(()=>masterSubjects(readMaster()).find(s=>s.id==='cd').pending),18);
+  await page.evaluate(()=>{
+   const db=readMaster();
+   db.subjects.cd={total:1,opening:0,finished:todayKey()};
+   db.Errors=[{topic:'Legacy',extra:42}];
+   ls(masterKey,db);
+   TAB='master';masterView='Daily';editorIndex=0;render();
+  });
+  await form.locator('[name=subject]').selectOption('cp');
+  await form.evaluate(f=>f.requestSubmit());
+  assert.match(messages.pop(),/original subject completion/);
+  await form.locator('[name=subject]').selectOption('cd');
+  await form.locator('[name=remarks]').fill('Checked');
+  await form.evaluate(f=>f.requestSubmit());
+  assert.equal(await page.evaluate(()=>lg(masterKey).Daily[0].remarks),'Checked');
+  assert.deepEqual(await page.evaluate(()=>lg(masterKey).Errors),[{topic:'Legacy',extra:42}]);
+  await page.evaluate(()=>{
+   ls('g27_notifs',[null]);
+   TAB='revision';render();
+  });
+  assert.ok(await page.locator('.rev-subj-hdr').count());
+  assert.deepEqual(await page.evaluate(()=>lg('g27_notifs')),[null]);
   assert.deepEqual(await page.evaluate(()=>{
    const db=readMaster();
    db.Daily[0].lectures=20;

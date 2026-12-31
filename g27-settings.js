@@ -155,7 +155,7 @@ function resourceURL(value){
  }catch{}
  return null;
 }
-function renderResources(){
+function resourceLibrary(){
  const key='g27_resources_v1',snapshot=localStorage.getItem(key);
  const items=snapshot!==null?lg(key):[
   {name:'The GATE Grind',url:'https://thegategrind.online/browse',desc:'Browse previous questions and topic practice',kind:'PYQs'},
@@ -174,7 +174,12 @@ function renderResources(){
  const extras=extraSnapshot!==null?lg(extraKey):defaults.filter(r=>!items.some(v=>resourceURL(v.url)===resourceURL(r.url)));
  if(!Array.isArray(extras)||extras.some(v=>!v||typeof v!=='object'||Array.isArray(v)))
   return div('card',['Could not read saved supplemental links. Your data is unchanged.']);
- const rows=[...items,...extras];
+ return {key,snapshot,items,extraKey,extraSnapshot,extras,defaults,rows:[...items,...extras]};
+}
+function renderResources(){
+ const library=resourceLibrary();
+ if(!library.rows)return library;
+ const {key,snapshot,items,extraKey,extraSnapshot,extras,defaults,rows}=library;
  const root=div('card master library',[el('h3','',['Resources and saved questions'])]);
  const f=el('form','entry');
  const title=settingInput(f,'Title','text','');

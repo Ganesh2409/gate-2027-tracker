@@ -210,14 +210,103 @@ function revGetHighlighted(){
 }
 
 // ── NOTIFICATIONS ─────────────────────────────────────────────
-function setupNotifications(){setInterval(checkNotifTime,10000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkNotifTime();});}
+function setupNotifications(){
+  setInterval(checkNotifTime,1000);
+  for(const event of ['storage','focus','pageshow'])window.addEventListener(event,checkNotifTime);
+  document.addEventListener('visibilitychange',checkNotifTime);
+  checkNotifTime();
+}
+function dailyReminders(){
+  const list=lg('g27_notifs'),times=lg('g27_notif_times');
+  if(Array.isArray(list))return list;
+  if(localStorage.getItem('g27_notifs')!==null)return [];
+  return (Array.isArray(times)?times:['06:00','13:30','21:00']).map((time,i)=>({
+    id:'legacy_'+i,time,title:i?'GATE Study Reminder':'Morning Revision'
+  }));
+}
+function reminderMinutes(n,key){
+  const v=Number(n[key]);
+  return Number.isInteger(v)&&v>=1&&v<=1440?v:key==='durationMinutes'?25:10;
+}
 function to12h(t){const p=(t||'09:00').split(':');let h=parseInt(p[0]||'9',10),m=p[1]||'00';const ampm=h>=12?'PM':'AM';let hh=h%12;if(hh===0)hh=12;return{hour:String(hh),minute:String(m).padStart(2,'0'),ampm};}
 function from12h(hour,minute,ampm){let h=parseInt(hour||'9',10);if(ampm==='AM'&&h===12)h=0;if(ampm==='PM'&&h!==12)h+=12;return String(h).padStart(2,'0')+':'+String(minute||'00').padStart(2,'0');}
 function ensureAudio(){try{const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;if(!window.g27AudioCtx)window.g27AudioCtx=new AC();const ctx=window.g27AudioCtx;if(ctx.state==='suspended')ctx.resume();return ctx;}catch(e){return null;}}
 function playKrishnaFlute(){const ctx=ensureAudio();if(!ctx)return;const now=ctx.currentTime,notes=[659.25,739.99,830.61,987.77,1108.73,987.77,830.61,739.99,659.25];notes.forEach((freq,i)=>{const t=now+i*0.16,osc=ctx.createOscillator(),g=ctx.createGain(),f=ctx.createBiquadFilter();osc.type='sine';osc.frequency.setValueAtTime(freq,t);f.type='lowpass';f.frequency.setValueAtTime(2600,t);f.Q.setValueAtTime(8,t);g.gain.setValueAtTime(0.0001,t);g.gain.exponentialRampToValueAtTime(0.95,t+0.018);g.gain.exponentialRampToValueAtTime(0.0001,t+0.18);osc.connect(f);f.connect(g);g.connect(ctx.destination);osc.start(t);osc.stop(t+0.2);});}
 function showScreenToast(title,body){const old=document.querySelector('.screen-toast');if(old)old.remove();const toast=document.createElement('div');toast.className='screen-toast';const t=document.createElement('div');t.className='screen-toast-title';t.textContent=title||'GATE 2027 Reminder 📚';const b=document.createElement('div');b.className='screen-toast-body';b.textContent=body||'Time to study.';toast.appendChild(t);toast.appendChild(b);document.body.appendChild(toast);setTimeout(()=>{if(toast&&toast.parentNode)toast.remove();},12000);}
-function fireStudyNotification(n,body){const title=n.title||'GATE 2027 Reminder 📚';const msg=body||'Open your GATE tracker and complete the next action.';playKrishnaFlute();showScreenToast(title,msg);if(('Notification'in window)&&Notification.permission==='granted'){try{new Notification(title,{body:msg,silent:true,requireInteraction:true,tag:'g27_'+(n.id||title)});}catch(e){}}}
-function checkNotifTime(){if(!lg('g27_notif_on'))return;const now=new Date();const hh=String(now.getHours()).padStart(2,'0');const mm=String(now.getMinutes()).padStart(2,'0');const cur=hh+':'+mm;const saved=lg('g27_notifs');const notifs=Array.isArray(saved)?saved:(lg('g27_notif_times')||['06:00','13:30','21:00']).map((t,i)=>({id:'legacy_'+i,time:t,title:i===0?'Morning Revision':'GATE Study Reminder'}));const dueNow=notifs.filter(n=>n&&n.time===cur);if(!dueNow.length)return;dueNow.forEach((n,idx)=>{const nk='g27_nk_'+todayKey()+'_'+hh+mm+'_'+(n.id||idx);if(lg(nk))return;ls(nk,true);fireStudyNotification(n,'Open your GATE tracker and complete the next action.');});}
+function fireStudyNotification(n,body){const title=n.title||'GATE 2027 Reminder 📚';const msg=body||'Open your GATE tracker and complete the next action.';playKrishnaFlute();if(('Notification'in window)&&Notification.permission==='granted'){try{new Notification(title,{body:msg,silent:true,requireInteraction:true,tag:'g27_'+(n.id||title)});}catch(e){}}}
+let reminderSignature='';
+const reminderSeen=new Map();
+function firstReminderAlert(key,token){
+  // Per-tab only. Reload restores the same prompt without replaying its sound.
+  if(reminderSeen.get(key)===token)return false;
+  reminderSeen.set(key,token);
+  try{
+    const name='alert:'+key;
+    if(sessionStorage.getItem(name)===token)return false;
+    sessionStorage.setItem(name,token);
+  }catch{}
+  return true;
+}
+function checkNotifTime(){
+  const now=Date.now(),day=todayKey(),active=[];
+  if(lg('g27_notif_on'))dailyReminders().forEach((n,i)=>{
+    if(!n||typeof n.time!=='string')return;
+    const id=n.id||'legacy_'+i,key='g27_activity_'+id;
+    const saved=lg(key);
+    const due=new Date(day+'T'+n.time+':00').getTime();
+    const carry=saved?.day<day&&saved.end>now&&now<due;
+    const state=saved?.day===day||carry?saved:{day,snoozes:0};
+    if(!Number.isFinite(due)||state.done)return;
+    if(!state.end&&!(now>=(state.until||due)))return;
+    if(!state.until&&!state.end&&lg('g27_nk_'+day+'_'+n.time.replace(':','')+'_'+(n.id||i)))return;
+    const duration=reminderMinutes(n,'durationMinutes'),delay=reminderMinutes(n,'snoozeMinutes');
+    const running=state.end>now,canWait=state.snoozes<3&&dateKey(new Date(now+delay*60000))===day;
+    active.push({key,n,state,duration,delay,running,canWait});
+  });
+  const sig=JSON.stringify([day,active]);
+  let box=document.querySelector('.activity-prompts');
+  if(sig!==reminderSignature){
+    reminderSignature=sig;
+    box?.remove();
+    if(!active.length)return;
+    box=div('activity-prompts');
+    for(const {key,n,state,duration,delay,running,canWait} of active){
+      const title=String(n.title||'Study reminder');
+      function act(patch){
+        if(day!==todayKey()||sig!==reminderSignature)return checkNotifTime();
+        const latest=lg(key);
+        if(JSON.stringify(latest?.day===state.day?latest:{day,snoozes:0})!==JSON.stringify(state))return checkNotifTime();
+        ls(key,{...state,...patch});
+        checkNotifTime();
+      }
+      const actions=div('activity-actions');
+      const info=div('cal-item-meta',[running?'Time remaining':state.end?'Time’s up! Mark done when ready.':'Ready for '+duration+' min?']);
+      if(running){
+        info.dataset.end=state.end;
+        actions.append(btn('btn btn-gh','Stop timer',()=>act({end:null})));
+      }else{
+        actions.append(btn('btn btn-acc','Start',()=>act({end:Date.now()+duration*60000})));
+        if(canWait)actions.append(btn('btn btn-gh','Remind me later · '+delay+' min',()=>{
+          const until=Date.now()+delay*60000;
+          if(dateKey(new Date(until))===day)act({until,end:null,snoozes:state.snoozes+1});
+        }));
+        const token=JSON.stringify([day,key,n.time,state.until,state.end]);
+        if(firstReminderAlert(key,token)){
+          fireStudyNotification({...n,title},info.textContent);
+        }
+      }
+      actions.append(btn('btn btn-gh','Done today',()=>act({done:true,end:null})));
+      const panel=el('details','card',[el('summary','',[el('strong','',[title])]),info,actions]);
+      panel.open=true;
+      box.append(panel);
+    }
+    document.body.append(box);
+  }
+  box?.querySelectorAll('[data-end]').forEach(node=>{
+    const left=Math.max(0,Math.ceil((Number(node.dataset.end)-now)/1000));
+    node.textContent=Math.floor(left/60)+':'+String(left%60).padStart(2,'0')+' remaining';
+  });
+}
 
 // ── DATE / HELPERS ────────────────────────────────────────────
 function todayKey(){return dateKey(new Date())}
@@ -562,10 +651,10 @@ function resetTodayData(){
 function getMissedDppActions(){const topics=lg('g27_topics')||{};const dpps=lg('g27_dpps')||{};const now=new Date();now.setHours(23,59,59,999);const actions=[];PHASES.forEach(ph=>{if(ph.start>now)return;getPhaseSubjects(ph).forEach(s=>s.topics.forEach(tp=>{const tk=s.id+'::'+tp.n,dk=s.id+'::dpp::'+tp.n;if(topics[tk]&&!dpps[dk])actions.push({type:'DPP',text:tp.n+' ('+subjectShortName(s.name).split(' ')[0]+')',key:dk,kind:'dpp'});}));});return actions;}
 function getRevisionActions(){
   const today=todayKey();
-  return revisionPlans().flatMap(plan=>plan.steps.filter(step=>!step.done&&step.dueDate===today).map(step=>({
-    type:'REVISION',kind:'revision',plan,day:step.day,
-    text:plan.topic+' ('+plan.subj.toUpperCase()+') — Day '+reviewOffset(step.day)
-  })));
+  return calRevisionItemsForDate(today,revisionPlans(readNotesForRevision()),[]).map(({plan,day,overdue})=>({
+    type:'REVISION',kind:'revision',plan,day,overdue,
+    text:plan.topic+' ('+plan.subj.toUpperCase()+') — Day '+reviewOffset(day)+(overdue?' · Overdue':'')
+  }));
 }
 function getAllNextActions(){return [...getRevisionActions(),...getMissedDppActions()];}
 function completeNextAction(action){

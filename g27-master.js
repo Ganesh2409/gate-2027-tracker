@@ -162,7 +162,7 @@ function masterPanel(compact){
  const object=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
  if(raw!==null&&(!object(stored)||
     ('subjects' in stored&&(!object(stored.subjects)||Object.values(stored.subjects).some(row=>!object(row))))||
-    ['Daily','Mocks','Errors'].some(key=>key in stored&&(!Array.isArray(stored[key])||
+    ['Daily','Mocks','Errors'].some(key=>(key!=='Errors'||['Errors','Reports'].includes(masterView))&&key in stored&&(!Array.isArray(stored[key])||
       stored[key].some(row=>!object(row)||typeof row.date!=='string'))))){
   root.append(el('p','warn',['Master Tracker could not read this saved record. Your data is unchanged.']));
   return root
@@ -195,7 +195,7 @@ function masterPanel(compact){
   add(summary(subjects.filter(s=>focusIds.includes(s.id))),btn('primary','Open master tracker',()=>open('Lectures')));
   return root
  }
- add(div('switches',['Lectures','Daily','PYQs','Revision','Mocks','Errors','Reports'].map(v=>btn(masterView===v?'primary':'',v,()=>open(v)))));
+ add(div('switches',['Lectures','Daily','PYQs','Revision','Mocks'].map(v=>btn(masterView===v?'primary':'',v,()=>open(v)))));
  const view=masterView,rows=['Daily','Mocks','Errors'].includes(view)?db[view]:null,edit=rows?.[editorIndex]||{};
  const options=Object.fromEntries(subjects.map(s=>[s.id,s.name]));
  const yes={Yes:'Yes',No:'No'};
@@ -239,6 +239,12 @@ function masterPanel(compact){
     const keys=view==='Daily'?['date','subject']:view==='Mocks'?['date','title']:['date','subject','topic','kind','detail'];
     if(other.some(a=>keys.every(k=>String(a[k]).toLowerCase()===String(r[k]).toLowerCase())))return alert('Possible duplicate. Edit the existing row or distinguish the entry.');
     if(view==='Daily'){
+     if(editorIndex>=0&&edit.subject!==r.subject){
+      const previous=subject(edit.subject);
+      if(db.subjects[edit.subject]?.finished&&edit.lectures>0)return alert('Check the original subject completion date in Revision before moving lectures.');
+      if(previous?.prior!=null&&edit.attempt>0&&previous.retry>previous.prior+sumField(other.filter(a=>a.subject===edit.subject),'attempt'))
+       return alert('Update the original subject reattempt count before moving PYQs.');
+     }
      if(r.attempt==null&&r.lectures==null&&r.hours==null&&!r.revision&&!r.notes&&!r.hit&&!r.remarks)return alert('Enter at least one activity or remark.');
      if(s.retry!=null&&s.prior!=null&&s.retry>s.prior+sumField(other.filter(a=>a.subject===s.id),'attempt')+(r.attempt||0))return alert('Update the reattempt count first.');
      const completed=(s.opening??0)+sumField(other.filter(a=>a.subject===s.id),'lectures')+(r.lectures||0);
